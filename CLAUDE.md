@@ -135,8 +135,8 @@ and one publish.
 - `style.css`: the look. Colors are defined at the top as `--cream`, `--brown`, `--cocoa`, `--tan`, `--rose`, etc.
 - `images/`: photos and icons, named by what they show (`cookies.jpg`, not `IMG_4032.jpg`).
 - `my-plan.md` and `reminders/`: her private to-do list and calendar files (gitignored, never published).
-- `Dockerfile`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/how-it-works.md`: hosting
-  setup. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
+- `Dockerfile`, `deploy/`, `.github/` and `docs/how-it-works.md`: hosting setup.
+  **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
   folder, plus everything in `images/`, go on the public website.
 
 The pages are deliberately plain HTML, CSS and JavaScript with no build step. Keep them that way.
@@ -194,9 +194,9 @@ session with only Ashley. With Chris, follow `docs/add-a-backend.md`.
 
 ## Guardrails (important)
 
-- **Never edit or delete `CNAME`, `Dockerfile`, or anything in `deploy/`, `.github/` or `app/`** unless
-  you're working with Chris. Never change GitHub settings, DNS, or `docs/how-it-works.md`. That's how the website address works. If she asks about the web address,
-  domain, email, or hosting, explain it's Chris's area and suggest she ask him.
+- **Never edit or delete `Dockerfile`, or anything in `deploy/`, `.github/` or `app/`** unless
+  you're working with Chris. Never change GitHub settings, DNS, or `docs/how-it-works.md`. That's how
+  the website and its address work. If she asks about the web address, domain, email, or hosting, explain it's Chris's area and suggest she ask him.
 - **Never** force-push, rewrite history, reset, or delete branches. Only add new commits.
 - **Privacy:** never put her street address, full name, or personal phone number on the site unless
   she explicitly asks and confirms she wants it public. "Herndon" is enough for location.

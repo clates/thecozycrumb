@@ -38,9 +38,7 @@
       "Bash(git reset --hard*)",
       "Bash(git rebase -i*)",
       "Bash(git branch -D*)",
-      "Bash(git clean*)",
-      "Edit(CNAME)",
-      "Write(CNAME)"
+      "Bash(git clean*)"
     ]
   }
 }
