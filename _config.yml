@@ -4,3 +4,5 @@ exclude:
   - docs/
   - my-plan.md
   - reminders/
+  - Dockerfile
+  - deploy/

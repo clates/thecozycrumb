@@ -1,0 +1,21 @@
+# Runs at /srv/thecozycrumb on the server. deploy.sh fetches the copy for the commit being deployed.
+services:
+  web:
+    image: ${IMAGE:?IMAGE is set by deploy.sh}
+    restart: unless-stopped
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # No published ports: the server's shared Caddy reaches this as cozycrumb-web:8080 over `edge`.
+    networks:
+      default:
+      edge:
+        aliases:
+          - cozycrumb-web
+
+networks:
+  edge:
+    external: true
