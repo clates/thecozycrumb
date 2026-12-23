@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PRIVATE = ["CLAUDE.md", "CNAME", "_config.yml", "Dockerfile", "docs/how-it-works.md",
+PRIVATE = ["CLAUDE.md", "Dockerfile", "docs/how-it-works.md",
            "deploy/deploy.sh", ".gitignore", ".git/config"]  # fmt: skip
 
 

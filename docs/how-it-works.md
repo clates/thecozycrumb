@@ -59,12 +59,6 @@ Managed in Squarespace Domains (ashleylates.com, then DNS). The nameservers are 
 - There is no AAAA record, because the server only accepts web traffic over IPv4.
 - The zone also holds Proton Mail MX and TXT records. Changing them breaks email.
 
-## GitHub Pages
-
-The site moved from GitHub Pages on 2026-12-23. Pages is still turned on as a fallback, and `CNAME`
-and `_config.yml` exist only for it. Replacing the A record with a CNAME to `clates.github.io` sends
-visitors back to it.
-
 ## Checks
 
 ```sh
