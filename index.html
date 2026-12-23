@@ -8,24 +8,31 @@
   <meta property="og:title" content="The Cozy Crumb">
   <meta property="og:description" content="Handcrafted in Herndon. Baked for your table.">
   <meta property="og:url" content="https://thecozycrumb.ashleylates.com/">
-  <meta property="og:image" content="https://thecozycrumb.ashleylates.com/images/breads.jpg">
+  <meta property="og:image" content="https://thecozycrumb.ashleylates.com/images/breads-sliced.jpg">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;1,500;1,600&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="banner">
-    <h1>The Cozy Crumb</h1>
+  <header class="top">
+    <div class="top-wrap">
+      <a class="brand" href="#">The Cozy <b>Crumb</b></a>
+      <nav aria-label="Sections"><a href="#menu">Menu</a><a href="#gifts">Gifts</a><a href="#how">How it works</a></nav>
+    </div>
   </header>
 
   <main>
-    <section class="intro">
-      <h2>Hi, it's nice to meet you!</h2>
-      <h3>Handcrafted in Herndon. Baked for Your Table.</h3>
-      <p>Welcome to <strong>The Cozy Crumb</strong>. I specialize in small-batch, artisan bread and decadent treats, baked fresh to order.</p>
-      <a class="order-now" href="#menu">Order now</a>
+    <section class="hero">
+      <div class="hero-text">
+        <span class="eyebrow">Handcrafted in Herndon</span>
+        <h1>Baked for <em>your table.</em></h1>
+        <p class="hello">Hi, it's nice to meet you!</p>
+        <p>Welcome to <strong>The Cozy Crumb</strong>. I specialize in small-batch, artisan bread and decadent treats, baked fresh to order.</p>
+        <div class="ctas"><a class="order-now" href="#menu">Order now</a><a class="order-now alt" href="#gifts">Gift baskets</a></div>
+      </div>
+      <img class="hero-img" src="images/brookie-bar.jpg" alt="Holding up a brookie bar, with the rest of the pan on parchment behind it" width="900" height="1195">
     </section>
 
     <section class="menu" id="menu" aria-labelledby="menu-title">
@@ -35,7 +42,7 @@
 
       <div class="categories">
         <button type="button" class="category" data-cat="breads" aria-expanded="false" aria-controls="cat-breads">
-          <img src="images/breads.jpg" alt="A rustic scored loaf of artisan bread on a striped wooden cutting board" width="900" height="1195">
+          <img src="images/breads-sliced.jpg" alt="A round artisan loaf cut open to show its soft, airy inside, on a wooden board" width="900" height="1200">
           <span>Breads</span>
         </button>
         <button type="button" class="category" data-cat="cookies" aria-expanded="false" aria-controls="cat-cookies">
@@ -118,7 +125,9 @@
       </div>
     </section>
 
-    <section class="gifting" aria-labelledby="gifting-title">
+    <section class="gifting" id="gifts" aria-labelledby="gifting-title">
+      <img class="gifting-img" src="images/gift-basket.jpg" alt="A holiday gift basket wrapped in cellophane with a gold bow, filled with hot cocoa, granola, salted caramel sauce, cookies and candy canes" width="900" height="1195">
+      <div class="gifting-text">
       <span class="gifting-kicker">Gifting &amp; Bundles</span>
       <h2 id="gifting-title">Corporate Gift Baskets</h2>
       <p>A curated selection of fresh artisan bakes, cookies and gourmet sweets, packaged for gifting. Every basket is put together just for you.</p>
@@ -131,9 +140,10 @@
         </div>
         <p class="copy-status" role="status"></p>
       </div>
+      </div>
     </section>
 
-    <section class="how">
+    <section class="how" id="how">
       <h2>How It Works: From Oven to Table</h2>
       <div class="how-grid">
         <div class="how-item">
