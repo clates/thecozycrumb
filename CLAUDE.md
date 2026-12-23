@@ -117,8 +117,11 @@ Before she leaves, or whenever a task wraps up:
    Never publish without a yes.
 5. **Publish:** `git add` the changed files, commit with a short plain-English message
    (for example "Update cookie prices" or "Add scone photo"), then `git push`.
-6. **Confirm it's live.** The site updates about a minute after publishing. You can check with
-   `gh api repos/clates/thecozycrumb/pages/builds/latest --jq .status` (wait for `built`).
+6. **Confirm it's live.** The site updates about a minute after publishing. Find the run for the
+   commit you just pushed with
+   `gh run list --workflow site.yml --branch main --limit 3 --json headSha,status,conclusion`
+   and wait for `completed` and `success`. If it says `failure`, the change is **not** live and the
+   site is still as it was: see "When something goes wrong". Don't tell her it's live until then.
    Then give her the link and mention she may need to refresh the page (or wait a few minutes)
    to see the change.
 
@@ -132,10 +135,11 @@ and one publish.
 - `style.css`: the look. Colors are defined at the top as `--cream`, `--brown`, `--cocoa`, `--tan`, `--rose`, etc.
 - `images/`: photos and icons, named by what they show (`cookies.jpg`, not `IMG_4032.jpg`).
 - `my-plan.md` and `reminders/`: her private to-do list and calendar files (gitignored, never published).
-- `_config.yml`: keeps internal files like this one off the public website. Add any new internal file to it.
-- `CNAME` and `docs/how-it-works.md`: hosting setup. **Don't touch these** (see guardrails).
+- `Dockerfile`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/how-it-works.md`: hosting
+  setup. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
+  folder, plus everything in `images/`, go on the public website.
 
-It's deliberately plain HTML and CSS with no build step. Keep it that way.
+The pages are deliberately plain HTML, CSS and JavaScript with no build step. Keep them that way.
 
 ## Common requests
 
@@ -168,10 +172,13 @@ Match the existing sections: same fonts, colors, and card style. Put it where it
 ask her if she'd prefer it somewhere else. Keep it simple.
 
 ### "Can people order on the website?"
-The site is a simple static page, so it can't take payments or store orders itself. Good simple
-options: a "Contact me to order" button that opens an email, a link to a Google Form, or a link to her
-Instagram. Ask which she prefers. Don't set up anything that needs accounts or payments without
-checking with Chris.
+Yes, by email: the cart and order form open an email to her with the order filled in. The site doesn't
+store orders or take payments itself.
+
+If she wants more than that (saved orders, an admin page, card payments, automatic emails), it's
+possible, but it needs a backend and a database. That's a project to do with Chris, so tell her it's a
+great idea, add it to "Later" in `my-plan.md`, and suggest she bring it to him. Don't start it in a
+session with only Ashley. With Chris, follow `docs/add-a-backend.md`.
 
 ## Style guide
 
@@ -187,12 +194,14 @@ checking with Chris.
 
 ## Guardrails (important)
 
-- **Never edit or delete `CNAME`.** Never change GitHub Pages settings, DNS, or anything in
-  `docs/how-it-works.md`. That's how the website address works. If she asks about the web address,
+- **Never edit or delete `CNAME`, `Dockerfile`, or anything in `deploy/`, `.github/` or `app/`** unless
+  you're working with Chris. Never change GitHub settings, DNS, or `docs/how-it-works.md`. That's how the website address works. If she asks about the web address,
   domain, email, or hosting, explain it's Chris's area and suggest she ask him.
 - **Never** force-push, rewrite history, reset, or delete branches. Only add new commits.
 - **Privacy:** never put her street address, full name, or personal phone number on the site unless
   she explicitly asks and confirms she wants it public. "Herndon" is enough for location.
+- **This folder is public on GitHub.** Never save passwords, keys, or customers' names, contact details
+  or orders in it.
 - Don't add frameworks, build tools, analytics/trackers, cookie banners, or third-party scripts.
 - Don't make big redesigns unless she asks for one. Small, focused changes.
 - Commit messages are plain descriptions of the change. Don't add Claude/AI attribution or
@@ -211,8 +220,10 @@ checking with Chris.
   to expect it and to click "Sign in with your browser." If no window appears, ask her to type
   `! git push` in the prompt so the sign-in can happen interactively, then continue. If it still fails, she may not have
   access to the repository yet, so suggest she ask Chris.
-- **The site doesn't show her change:** wait a couple of minutes and refresh. Check the build status
-  (see step 6 above). If the build failed, look at what changed, fix it, and republish.
+- **The site doesn't show her change:** wait a couple of minutes and refresh. Check the run (see step 6
+  above). If it failed, read why with `gh run view <run id> --log-failed`. A line starting with `PROBLEM`
+  names the broken page or photo: fix it and republish. If the failure isn't about something she
+  changed, tell her the website is still up as it was and suggest she ask Chris.
 - **The whole site is down or the address doesn't work:** that's a hosting/DNS issue. Read
   `docs/how-it-works.md` to diagnose, but don't change anything there. Explain what you found in plain
   terms and suggest she send it to Chris.
