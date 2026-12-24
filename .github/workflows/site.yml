@@ -47,7 +47,7 @@ jobs:
           ip="$(docker inspect -f '{{.NetworkSettings.Networks.edge.IPAddress}}' "$(docker compose -f deploy/docker-compose.yml ps -q web)")"
           python3 deploy/check_site.py "http://$ip:8080"
           curl -fsS "http://$ip:8080/api/healthz"
-          python3 deploy/check_orders.py "http://$ip:8080"
+          python3 deploy/check_orders.py "http://$ip:8080" || { docker compose -f deploy/docker-compose.yml logs backend; exit 1; }
 
   # Off until the repository variable DEPLOY_ENABLED is "true" (docs/how-it-works.md).
   release:

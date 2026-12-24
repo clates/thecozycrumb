@@ -79,11 +79,13 @@ def db():
 
 
 # ---- Prices and blocked days, read from the website (cached for a minute) ----
-_site_cache: dict = {"at": 0.0}
+_site_cache: dict = {}
 
 
 async def site_rules():
-    if time.monotonic() - _site_cache["at"] > 60:
+    # "at" starts missing rather than 0: the monotonic clock counts from boot, so a server that
+    # started less than a minute ago would otherwise never load the menu.
+    if "at" not in _site_cache or time.monotonic() - _site_cache["at"] > 60:
         async with httpx.AsyncClient(timeout=5) as c:
             html = (await c.get(f"{SITE_URL}/index.html")).raise_for_status().text
             js = (await c.get(f"{SITE_URL}/blocked-days.js")).raise_for_status().text
