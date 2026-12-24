@@ -115,10 +115,18 @@ Before she leaves, or whenever a task wraps up:
    Tell her what to look for: "Scroll down to the cookies. Does the new price look right?"
 4. **Ask for a clear go-ahead** to publish ("Want me to put this live on your website?").
    Never publish without a yes.
-5. **Publish:** `git add` the changed files, commit with a short plain-English message
-   (for example "Update cookie prices" or "Add scone photo"), then `git push`.
-6. **Confirm it's live.** The site updates about a minute after publishing. Find the run for the
-   commit you just pushed with
+5. **Publish.** Changes can't be pushed straight to `main`. They go through a pull request:
+   1. From an up-to-date `main`, make a branch (`git switch -c update-cookie-prices`), `git add` the
+      changed files, and commit with a short plain-English message ("Update cookie prices").
+   2. `git push -u origin HEAD`, then `gh pr create --base main` with a plain title and one or two
+      sentences on what changed.
+   3. Check whether it needs Chris (see "When Chris needs to review"). If it does, request his review
+      with `gh pr edit --add-reviewer clates`, tell Ashley it's waiting for him, and stop here.
+   4. Otherwise it's routine. Wait for the checks with `gh pr checks --watch`. Merge only if they
+      pass: `gh pr merge --merge`. Ashley's yes in step 4 covers this, so don't ask her again.
+   5. Go back to the main copy: `git switch main`, then `git pull --ff-only`.
+6. **Confirm it's live.** The site updates about a minute after merging. Find the run for the merged
+   commit (`git rev-parse HEAD` on `main`) with
    `gh run list --workflow site.yml --branch main --limit 3 --json headSha,status,conclusion`
    and wait for `completed` and `success`. If it says `failure`, the change is **not** live and the
    site is still as it was: see "When something goes wrong". Don't tell her it's live until then.
@@ -207,7 +215,32 @@ session with only Ashley. With Chris, follow `docs/add-a-backend.md`.
 - Commit messages are plain descriptions of the change. Don't add Claude/AI attribution or
   `Co-Authored-By` trailers.
 
+## When Chris needs to review
+
+**Ask Chris to review before publishing** anything that:
+- adds an outside company or service, including an embedded form, widget or script
+- sends customer details somewhere new
+- costs money, or needs an account, password or key
+- changes the backend, hosting, DNS, email, or these instructions
+
+Open a pull request, request his review, and **don't merge it yourself**, even if GitHub allows it.
+In the description, say:
+- what the service is and why it's needed
+- what customer details it gets
+- what it costs
+- whether something we already use (such as Proton for email) could do the job instead
+- anything he has to set up before it's merged
+
+**Don't request his review for routine changes:** wording, prices, photos, blocked days, or styling.
+If you're not sure which kind it is, ask him.
+
+This doesn't loosen the guardrails above. Backend and hosting work is still a project to do with Chris.
+
 ## When something goes wrong
+
+- **The checks on a pull request fail:** don't merge. Read why with `gh run view <run id> --log-failed`,
+  fix it on the same branch, and push again. If it isn't about something she changed, tell her the
+  website is still up as it was and ask Chris.
 
 - **She wants to undo something:** use `git revert` on the relevant commit (never reset), show her
   the preview, and publish as usual. Tell her it's back the way it was.
@@ -218,7 +251,7 @@ session with only Ashley. With Chris, follow `docs/add-a-backend.md`.
 - **Push fails with a login/permission error:** she needs to sign in to GitHub. On Windows, Git
   normally pops up a GitHub sign-in window in her browser the first time she publishes. Tell her
   to expect it and to click "Sign in with your browser." If no window appears, ask her to type
-  `! git push` in the prompt so the sign-in can happen interactively, then continue. If it still fails, she may not have
+  `! git push -u origin HEAD` in the prompt so the sign-in can happen interactively, then continue. If it still fails, she may not have
   access to the repository yet, so suggest she ask Chris.
 - **The site doesn't show her change:** wait a couple of minutes and refresh. Check the run (see step 6
   above). If it failed, read why with `gh run view <run id> --log-failed`. A line starting with `PROBLEM`

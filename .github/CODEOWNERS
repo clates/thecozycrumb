@@ -1,0 +1,11 @@
+# Chris reviews changes to the backend, hosting and Claude's instructions.
+# Everything else (wording, prices, photos, blocked days, styling) has no owner and needs no review.
+/.claude/       @clates
+/.github/       @clates
+/app/           @clates
+/deploy/        @clates
+/docs/          @clates
+/CLAUDE.md      @clates
+/CNAME          @clates
+/Dockerfile     @clates
+/_config.yml    @clates
