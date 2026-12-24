@@ -16,6 +16,46 @@ services:
         aliases:
           - cozycrumb-web
 
+  # The order backend (app/). Caddy never reaches it directly: the website's nginx passes /api/ to it.
+  backend:
+    image: ${IMAGE:?IMAGE is set by deploy.sh}-app
+    restart: unless-stopped
+    mem_limit: 512m
+    env_file: .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      default:
+        aliases:
+          - cozycrumb-backend
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    mem_limit: 256m
+    env_file: .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U cozycrumb -d cozycrumb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 networks:
   edge:
     external: true
+
+volumes:
+  db_data:

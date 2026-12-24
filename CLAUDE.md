@@ -143,7 +143,7 @@ and one publish.
 - `style.css`: the look. Colors are defined at the top as `--cream`, `--brown`, `--cocoa`, `--tan`, `--rose`, etc.
 - `images/`: photos and icons, named by what they show (`cookies.jpg`, not `IMG_4032.jpg`).
 - `my-plan.md` and `reminders/`: her private to-do list and calendar files (gitignored, never published).
-- `Dockerfile`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/how-it-works.md`: hosting
+- `Dockerfile`, `app/`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/`: hosting and the order backend
   setup. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
   folder, plus everything in `images/`, go on the public website.
 
