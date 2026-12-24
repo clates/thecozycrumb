@@ -21,15 +21,39 @@ visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-we
 | `deploy/check_site.py` | Checks a running copy: pages match, linked files load, internal files aren't public |
 | `.github/workflows/site.yml` | Runs the above for pull requests (check only) and `main` (check and deploy) |
 | `app/` | The order backend (FastAPI): `POST /api/orders` and `GET /api/healthz`. Settings are listed at the top of `app/cozy/main.py` |
-| `deploy/check_orders.py` | Places test orders on a CI copy that has `ORDERS_ENABLED=1` and `EMAIL_DRY_RUN=1`. Never run it against the live site |
+| `deploy/check_orders.py` | Places test orders on a CI copy that has `EMAIL_DRY_RUN=1`. Never run it against the live site |
 | `deploy/backup.sh` | Nightly database backup. Installed by hand on the server, see [step 7](add-a-backend.md#7-back-up-the-database) |
 
 ## Orders
 
-The website still takes orders by email. The backend is live but **ordering is switched off**
-(`ORDERS_ENABLED=0`): `POST /api/orders` returns a 503 and saves nothing. It can only be switched on
-once order emails exist, which is a later change. Until then the health check fails if
-`ORDERS_ENABLED=1` is set without `EMAIL_DRY_RUN=1`.
+Customers tap **Place my order** on the website. The backend checks the order, saves it, answers the
+customer straight away, and then emails it in the background through Proton's SMTP service
+(`smtp.protonmail.ch:587`, STARTTLS) as orders@ashleylates.com:
+- **to Ashley** (orders@), with everything the customer entered and Reply-To set to the customer
+- **to the customer**, as a copy with only the items, day, pickup or delivery and payment choice.
+  Nothing the customer typed goes in it, so the form can't be used to send strangers a message from
+  orders@. At most `CUSTOMER_EMAILS_PER_DAY` copies go out in 24 hours (default 40), and
+  `CUSTOMER_EMAILS_PER_RECIPIENT_PER_DAY` to one address (default 2). Past a limit, the order is still
+  saved and emailed to Ashley, and the skipped copy is logged and noted in `customer_skipped`.
+
+If sending fails, it's retried after 1, 2, 4, 8 ... minutes (at most 6 hours apart) for
+`EMAIL_RETRY_DAYS` (default 7), with the same `Message-ID`. Then it logs `GAVE UP` and sets
+`email_gave_up_at`. Payment is still Venmo or cash, arranged by Ashley when she confirms.
+
+The health check fails while ordering is on (`ORDERS_ENABLED`, default `1`) if `SMTP_TOKEN` is missing
+or still the placeholder `replace-with-proton-smtp-token`, so a deploy without working email rolls back.
+To pause ordering, set `ORDERS_ENABLED=0`: orders get a 503 and nothing is saved. Never set
+`EMAIL_DRY_RUN=1` on the server: orders would be saved but no one would be emailed.
+
+Server settings in `/srv/thecozycrumb/.env` (never in this repository):
+
+```
+SMTP_USERNAME=orders@ashleylates.com
+SMTP_TOKEN=replace-with-proton-smtp-token
+```
+
+The token comes from Proton (Settings, then All settings, then IMAP/SMTP, then SMTP tokens) and needs a
+paid plan. After changing `.env`: `docker compose --env-file .deploy.env up -d --force-recreate backend`.
 
 How an order is checked:
 - The backend ignores prices from the browser. It reads, from the web container and cached for a
@@ -38,11 +62,14 @@ How an order is checked:
   So prices, closed days and the lead time are only ever changed on the website.
 - The pickup and payment choices must match the form's radio values. `app/tests/test_rules.py` fails if
   they don't.
-- Each order carries an `order_key` made by the browser. It's unique in the database, so a retry returns
-  the order that was already saved.
-- A hidden `trap` field catches bots. If it's filled in, the order is refused with an error.
+- Each order carries an `order_key` made by the browser, reused if the customer taps the button again.
+  It's unique in the database, so a retry returns the order that was already saved.
+- The browser refreshes saved cart prices from the page when it loads, and sends the total the customer
+  saw. If the menu gives a different total, the order is refused (409) and the customer is asked to
+  refresh and check the new total.
+- A hidden field (`cc_hp_extra` on the form, `trap` in the request) catches bots. If it's filled in, the order is refused with an error.
 - Order numbers are `CC-` plus 1000 + the row id. Amounts are stored in cents.
-- Look at orders: `docker compose --env-file .deploy.env exec db psql -U cozycrumb -c "select id, created_at, name, day, total_cents from orders order by id desc limit 20"`.
+- Look at orders: `docker compose --env-file .deploy.env exec db psql -U cozycrumb -c "select id, created_at, name, day, total_cents, owner_emailed_at, customer_emailed_at, customer_skipped, last_email_error from orders order by id desc limit 20"`.
 
 ## GitHub settings
 

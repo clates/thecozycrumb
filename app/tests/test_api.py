@@ -6,7 +6,7 @@ from cozy import main
 
 ORDER = {"order_key": "test-key-0123456789", "name": "Jane", "email": "jane@example.com",
          "method": "Porch pickup in Herndon", "pay": "Venmo", "date": "2030-01-02",
-         "items": [{"id": "loaf", "qty": 1}]}
+         "items": [{"id": "loaf", "qty": 1}], "total_cents": 1000}
 
 
 def client():
@@ -20,10 +20,18 @@ def test_orders_are_refused_while_ordering_is_off(monkeypatch):
         assert r.status_code == 503 and r.json()["ok"] is False
 
 
-def test_health_check_refuses_ordering_without_email(monkeypatch):
+def test_health_check_needs_a_real_token_while_ordering_is_on(monkeypatch):
     monkeypatch.setattr(main, "ORDERS_ENABLED", True)
     monkeypatch.setattr(main, "EMAIL_DRY_RUN", False)
-    assert client().get("/api/healthz").status_code == 503
+    for token in ("", main.SMTP_TOKEN_PLACEHOLDER):
+        monkeypatch.setattr(main, "SMTP_TOKEN", token)
+        r = client().get("/api/healthz")
+        assert r.status_code == 503 and "SMTP_TOKEN" in r.json()["error"]
+
+
+def test_retry_waits_grow_and_stop_at_six_hours():
+    waits = [main.retry_delay_minutes(n) for n in range(1, 13)]
+    assert waits[:4] == [1, 2, 4, 8] and waits == sorted(waits) and max(waits) == 360
 
 
 def test_spam_trap_shows_an_error(monkeypatch):

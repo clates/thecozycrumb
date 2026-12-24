@@ -1,7 +1,26 @@
-// The Cozy Crumb: menu categories, cart, and order-by-email.
+// The Cozy Crumb: menu categories, cart, and checkout (orders go to the order backend in app/).
 // Everything runs in the visitor's browser; nothing is charged online.
 (function () {
-  var ORDER_EMAIL = 'orders@ashleylates.com';
+  // The order backend on this same website (app/ in this folder): saves the order and emails it to Ashley.
+  var ORDER_URL = '/api/orders';
+
+  // Prices are kept in cents so $12.50 adds up exactly.
+  function toCents(text) { return Math.round(parseFloat(String(text).replace('$', '')) * 100); }
+  function money(cents) {
+    var dollars = Math.floor(cents / 100), rest = cents % 100;
+    return '$' + dollars + (rest ? '.' + String(rest).padStart(2, '0') : '');
+  }
+  // The current price of an item (and size) on this page, or null if it's no longer on the menu.
+  function menuPrice(id, size) {
+    var item = document.querySelector('.item[data-id="' + id + '"]');
+    if (!item) return null;
+    var sizes = item.querySelectorAll('.sizes input');
+    if (sizes.length) {
+      for (var i = 0; i < sizes.length; i++) if (sizes[i].value === size) return toCents(sizes[i].dataset.price);
+      return null;
+    }
+    return item.dataset.price ? toCents(item.dataset.price) : null;
+  }
   var STORE_KEY = 'cozy-crumb-cart';
 
   document.getElementById('year') && (document.getElementById('year').textContent = new Date().getFullYear());
@@ -28,29 +47,44 @@
   document.querySelectorAll('.sizes input').forEach(function (input) {
     input.addEventListener('change', function () {
       var item = input.closest('.item');
-      item.querySelector('.price').textContent = '$' + input.dataset.price;
+      item.querySelector('.price').textContent = money(toCents(input.dataset.price));
     });
   });
 
   // ---- Cart ----
   var cart = load();
+  var orderKey = null; // made once per checkout, and sent again if the customer has to retry
   function load() {
-    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch (e) { return []; }
+    var saved;
+    try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch (e) { saved = []; }
+    // Prices saved earlier may be out of date: use today's prices from the menu on this page,
+    // and drop anything that's no longer on it.
+    return saved.map(function (l) {
+      var id = l.id || String(l.key).split('|')[0];
+      var cents = menuPrice(id, l.size || '');
+      return cents === null ? null : { key: l.key, id: id, name: l.name, size: l.size || '', cents: cents, qty: l.qty };
+    }).filter(Boolean);
   }
   function save() {
+    orderKey = null; // the cart changed, so this is a new order
     try { localStorage.setItem(STORE_KEY, JSON.stringify(cart)); } catch (e) {}
   }
-  function money(n) { return '$' + n; }
+  function newOrderKey() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var a = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
 
   document.querySelectorAll('.item .add').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var item = btn.closest('.item');
       var size = item.querySelector('.sizes input:checked');
-      var price = Number(size ? size.dataset.price : item.dataset.price);
+      var cents = toCents(size ? size.dataset.price : item.dataset.price);
       var key = item.dataset.id + (size ? '|' + size.value : '');
       var line = cart.find(function (l) { return l.key === key; });
       if (line) { line.qty += 1; }
-      else { cart.push({ key: key, name: item.dataset.name, size: size ? size.value : '', price: price, qty: 1 }); }
+      else { cart.push({ key: key, id: item.dataset.id, name: item.dataset.name, size: size ? size.value : '', cents: cents, qty: 1 }); }
       save(); render();
       bumpCart();
       showToast((size ? size.value + ' ' : '') + item.querySelector('h4').textContent + ' added to your cart!');
@@ -85,7 +119,7 @@
   }
   document.getElementById('toast-view').addEventListener('click', function () { toast.hidden = true; openCart(); });
 
-  function total() { return cart.reduce(function (t, l) { return t + l.price * l.qty; }, 0); }
+  function total() { return cart.reduce(function (t, l) { return t + l.cents * l.qty; }, 0); }
 
   function render() {
     var count = cart.reduce(function (t, l) { return t + l.qty; }, 0);
@@ -105,7 +139,7 @@
       li.querySelector('strong').textContent = l.name;
       li.querySelector('.line-size').textContent = l.size;
       li.querySelector('.qty').textContent = l.qty;
-      li.querySelector('.line-price').textContent = money(l.price * l.qty);
+      li.querySelector('.line-price').textContent = money(l.cents * l.qty);
       li.querySelectorAll('button').forEach(function (b) {
         b.addEventListener('click', function () {
           var act = b.dataset.act;
@@ -119,7 +153,7 @@
     });
     totalEl.textContent = money(total());
     var empty = cart.length === 0;
-    if (!empty) { document.getElementById('order-thanks').hidden = true; document.getElementById('order-backup').hidden = true; }
+    if (!empty) { document.getElementById('order-thanks').hidden = true; }
     emptyEl.hidden = !empty || !document.getElementById('order-thanks').hidden;
     totalRow.hidden = empty;
     form.hidden = empty;
@@ -215,6 +249,19 @@
   }
   drawCalendar();
 
+  var sendBtn = document.getElementById('send-order');
+  var sendError = document.getElementById('send-error');
+
+  function finish(number) {
+    document.getElementById('thanks-number').textContent = number ? ' (order ' + number + ')' : '';
+    document.getElementById('order-thanks').hidden = false;
+    cart = []; save();
+    form.reset(); addressField.hidden = true; resetCalendar();
+    render();
+    linesEl.innerHTML = '';
+    setTimeout(function () { dialog.scrollTop = 0; }, 50);
+  }
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     if (!dayInput.value) {
@@ -223,41 +270,45 @@
       return;
     }
     var f = new FormData(form);
-    var lines = cart.map(function (l) {
-      return '• ' + l.qty + ' × ' + l.name + (l.size ? ' (' + l.size + ')' : '') + ' — ' + money(l.price * l.qty);
-    });
-    var body = [
-      'Hi Ashley! I would like to place an order:',
-      '',
-      lines.join('\n'),
-      '',
-      'Total: ' + money(total()),
-      '',
-      'Name: ' + f.get('name'),
-      'Contact: ' + f.get('contact'),
-      'Pickup or delivery: ' + f.get('method') + (f.get('method') === 'Local delivery' ? '\nDelivery address: ' + f.get('address') : ''),
-      'Payment: ' + f.get('pay'),
-      'Preferred day: ' + f.get('day'),
-      f.get('notes') ? 'Notes: ' + f.get('notes') : ''
-    ].join('\n');
-    var subject = 'Cozy Crumb order from ' + f.get('name');
-    document.getElementById('order-text').value = 'To: ' + ORDER_EMAIL + '\nSubject: ' + subject + '\n\n' + body.trim();
-    var backup = document.getElementById('order-backup');
-    backup.hidden = false;
-    document.getElementById('order-thanks').hidden = false;
-    cart = []; save();
-    form.reset(); addressField.hidden = true; resetCalendar();
-    render();
-    linesEl.innerHTML = '';
-    setTimeout(function () { dialog.scrollTop = 0; }, 50);
-    window.location.href = 'mailto:' + ORDER_EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    if (!orderKey) orderKey = newOrderKey();
+    var order = {
+      order_key: orderKey,
+      name: f.get('name'), email: f.get('email'), phone: f.get('phone'),
+      method: f.get('method'), address: f.get('method') === 'Local delivery' ? f.get('address') : '',
+      pay: f.get('pay'), date: picked, notes: f.get('notes'), trap: f.get('cc_hp_extra') || '',
+      // Only what was picked, and the total the customer sees. The website works out the prices
+      // itself from the menu, and refuses the order if its total is different.
+      items: cart.map(function (l) { return { id: l.id, size: l.size || '', qty: l.qty }; }),
+      total_cents: total()
+    };
+    sendError.hidden = true;
+    sendBtn.disabled = true; sendBtn.textContent = 'Sending your order...';
+    fetch(ORDER_URL, { method: 'POST', body: JSON.stringify(order), headers: { 'Content-Type': 'application/json' } })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (res) {
+          if (!r.ok || !res.ok) {
+            var err = new Error(typeof res.error === 'string' ? res.error : '');
+            err.fromServer = true;
+            throw err;
+          }
+          return res;
+        });
+      })
+      .then(function (res) { finish(res.number); })
+      .catch(function (err) {
+        sendError.hidden = false;
+        sendError.textContent = (err && err.fromServer && err.message)
+          ? err.message
+          : 'Sorry, your order didn\'t go through. Please check your connection and tap Place my order again.';
+        sendError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      })
+      .then(function () { sendBtn.disabled = false; sendBtn.textContent = 'Place my order'; });
   });
 
   // Once the thank-you has been seen, the next visit to the cart starts fresh
   dialog.addEventListener('close', function () {
     if (cart.length === 0) {
       document.getElementById('order-thanks').hidden = true;
-      document.getElementById('order-backup').hidden = true;
       render();
     }
   });
@@ -265,7 +316,6 @@
   document.getElementById('back-to-menu').addEventListener('click', function () {
     if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
     document.getElementById('order-thanks').hidden = true;
-    document.getElementById('order-backup').hidden = true;
     render();
     document.getElementById('menu').scrollIntoView({ behavior: 'smooth' });
   });
