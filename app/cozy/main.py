@@ -1,27 +1,35 @@
 """The Cozy Crumb order backend.
 
-POST /api/orders  checks an order against the website's menu and calendar, and saves it.
-GET  /api/healthz 200 only when the database works.
-
-Ordering is switched off unless ORDERS_ENABLED=1. Emailing orders isn't part of this version, so
-ordering can only be switched on together with EMAIL_DRY_RUN=1, which CI uses for its test orders.
+POST /api/orders  checks an order against the website's menu and calendar, saves it, answers, and
+                  then emails it to Ashley and the customer in the background.
+GET  /api/healthz 200 only when the database works and, while ordering is on, email is set up.
 
 Settings (environment variables, kept in /srv/thecozycrumb/.env on the server, never in this repo):
   DATABASE_URL     postgresql://...
-  ORDERS_ENABLED   1 accepts orders, 0 (default) refuses them with a 503 and saves nothing
-  EMAIL_DRY_RUN    1 only in CI
+  ORDERS_ENABLED   1 (default) accepts orders, 0 refuses them with a 503 and saves nothing
+  SMTP_TOKEN       Proton SMTP token for SMTP_USERNAME. Required while ordering is on.
+  SMTP_HOST        default smtp.protonmail.ch
+  SMTP_PORT        default 587 (STARTTLS)
+  SMTP_USERNAME    default orders@ashleylates.com. Also the From address and where orders go.
+  CUSTOMER_EMAILS_PER_DAY                default 40: customer copies in 24 hours, in all
+  CUSTOMER_EMAILS_PER_RECIPIENT_PER_DAY  default 2: customer copies in 24 hours to one address
+  EMAIL_RETRY_DAYS  default 7: how long a failed email keeps being retried
+  EMAIL_DRY_RUN    1 only in CI: logs emails instead of sending them. Never on the server, or orders
+                   would be saved without Ashley hearing about them.
   SITE_URL         where to read the menu and calendar (default http://web:8080, the website container)
 """
 
 import asyncio
 import json
+import smtplib
+import ssl
 import logging
 import os
 import re
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -31,6 +39,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from . import emails
 from .menu import (day_problem, money, parse_blocked_days, parse_calendar_rules, parse_menu,
                    parse_radio_options)
 
@@ -38,8 +47,16 @@ log = logging.getLogger("cozy")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
-ORDERS_ENABLED = os.environ.get("ORDERS_ENABLED", "0") == "1"
+ORDERS_ENABLED = os.environ.get("ORDERS_ENABLED", "1") == "1"
 EMAIL_DRY_RUN = os.environ.get("EMAIL_DRY_RUN") == "1"
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.protonmail.ch")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "orders@ashleylates.com")
+SMTP_TOKEN = os.environ.get("SMTP_TOKEN", "")
+SMTP_TOKEN_PLACEHOLDER = "replace-with-proton-smtp-token"
+PER_DAY = int(os.environ.get("CUSTOMER_EMAILS_PER_DAY", "40"))
+PER_RECIPIENT = int(os.environ.get("CUSTOMER_EMAILS_PER_RECIPIENT_PER_DAY", "2"))
+RETRY_DAYS = float(os.environ.get("EMAIL_RETRY_DAYS", "7"))
 SITE_URL = os.environ.get("SITE_URL", "http://web:8080").rstrip("/")
 TZ = ZoneInfo("America/New_York")
 
@@ -61,6 +78,18 @@ MIGRATIONS = [
         items jsonb NOT NULL,
         total_cents integer NOT NULL
     )""",
+    # Order emails. email_wanted is false for orders saved before emails existed.
+    """ALTER TABLE orders
+        ADD COLUMN IF NOT EXISTS email_wanted boolean NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS owner_emailed_at timestamptz,
+        ADD COLUMN IF NOT EXISTS customer_emailed_at timestamptz,
+        ADD COLUMN IF NOT EXISTS customer_skipped text,
+        ADD COLUMN IF NOT EXISTS email_attempts integer NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS next_email_at timestamptz,
+        ADD COLUMN IF NOT EXISTS last_email_error text,
+        ADD COLUMN IF NOT EXISTS email_gave_up_at timestamptz""",
+    """CREATE INDEX IF NOT EXISTS orders_email_due ON orders (next_email_at)
+        WHERE email_wanted AND email_gave_up_at IS NULL""",
 ]
 
 # Must match the order form's radio values in index.html (checked by app/tests/test_rules.py).
@@ -68,7 +97,9 @@ METHODS = ("Porch pickup in Herndon", "Local delivery")
 PAYS = ("Venmo", "Cash at pickup/delivery")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-CLOSED = "Ordering on the website isn't open yet. Please email your order to orders@ashleylates.com."
+CLOSED = "Ordering on the website is paused. Please email your order to orders@ashleylates.com."
+PRICES_CHANGED = ("Prices have changed since you added these to your cart. Please refresh the page "
+                  "and check your new total before ordering.")
 
 
 def db():
@@ -95,6 +126,127 @@ async def site_rules():
     return _site_cache["menu"], _site_cache["blocked"], _site_cache["rules"]
 
 
+# ---- Email ----
+def smtp_send(msg):
+    """Blocking, so it runs in a thread. STARTTLS with certificate checks."""
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as s:
+        s.starttls(context=ssl.create_default_context())
+        s.login(SMTP_USERNAME, SMTP_TOKEN)
+        s.send_message(msg)
+
+
+async def send(msg):
+    if EMAIL_DRY_RUN:
+        log.info("dry run email to=%s subject=%s", msg["To"], msg["Subject"])
+        return
+    await asyncio.to_thread(smtp_send, msg)
+
+
+ROW = ("id, name, email, phone, method, address, day, pay, notes, items, total_cents, "
+       "owner_emailed_at, customer_emailed_at, customer_skipped, created_at")
+
+
+def order_from_row(row) -> dict:
+    keys = [k.strip() for k in ROW.split(",")]
+    o = dict(zip(keys, row))
+    o["number"] = f"CC-{1000 + o['id']}"
+    return o
+
+
+def retry_delay_minutes(attempts: int) -> int:
+    """1, 2, 4, 8 ... minutes, at most 6 hours between tries."""
+    return min(2 ** max(attempts - 1, 0), 360)
+
+
+def customer_copy_allowed(conn, email: str) -> str | None:
+    """None if the customer's copy may go out, else why not."""
+    total, mine = conn.execute(
+        "SELECT count(*), count(*) FILTER (WHERE lower(email) = lower(%s)) FROM orders "
+        "WHERE customer_emailed_at > now() - interval '1 day'", (email,)).fetchone()
+    if total >= PER_DAY:
+        return f"daily limit of {PER_DAY} customer emails reached"
+    if mine >= PER_RECIPIENT:
+        return f"daily limit of {PER_RECIPIENT} emails to this address reached"
+    return None
+
+
+def claim(order_id: int):
+    """Takes the order's emails for the next 5 minutes, so two senders never send the same email."""
+    with db() as conn:
+        row = conn.execute(
+            f"UPDATE orders SET next_email_at = now() + interval '5 minutes' WHERE id = %s "
+            "AND email_wanted AND email_gave_up_at IS NULL AND next_email_at <= now() "
+            f"RETURNING {ROW}", (order_id,)).fetchone()
+    return row and order_from_row(row)
+
+
+async def deliver(o: dict):
+    """Sends whichever of the two emails hasn't gone out yet. Only call it on a claimed order."""
+    domain = SMTP_USERNAME.split("@")[-1]
+    try:
+        if o["owner_emailed_at"] is None:
+            await send(emails.build_message(o, True, SMTP_USERNAME, SMTP_USERNAME, domain))
+            with db() as conn:
+                conn.execute("UPDATE orders SET owner_emailed_at = now() WHERE id = %s", (o["id"],))
+        if o["customer_emailed_at"] is None and o["customer_skipped"] is None:
+            with db() as conn:
+                why_not = customer_copy_allowed(conn, o["email"])
+                if why_not:
+                    log.warning("order %s: customer copy not sent, %s", o["number"], why_not)
+                    conn.execute("UPDATE orders SET customer_skipped = %s WHERE id = %s", (why_not, o["id"]))
+            if not why_not:
+                await send(emails.build_message(o, False, SMTP_USERNAME, SMTP_USERNAME, domain))
+                with db() as conn:
+                    conn.execute("UPDATE orders SET customer_emailed_at = now() WHERE id = %s", (o["id"],))
+        with db() as conn:
+            conn.execute("UPDATE orders SET next_email_at = NULL, last_email_error = NULL WHERE id = %s", (o["id"],))
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"[:500]
+        with db() as conn:
+            attempts, created = conn.execute(
+                "UPDATE orders SET email_attempts = email_attempts + 1, last_email_error = %s "
+                "WHERE id = %s RETURNING email_attempts, created_at", (err, o["id"])).fetchone()
+            if datetime.now(created.tzinfo) - created > timedelta(days=RETRY_DAYS):
+                conn.execute("UPDATE orders SET email_gave_up_at = now(), next_email_at = NULL WHERE id = %s", (o["id"],))
+                log.error("order %s: GAVE UP emailing after %s tries: %s", o["number"], attempts, err)
+            else:
+                wait = retry_delay_minutes(attempts)
+                conn.execute("UPDATE orders SET next_email_at = now() + make_interval(mins => %s) "
+                             "WHERE id = %s", (wait, o["id"]))
+                log.error("order %s: email failed (try %s), retrying in %s min: %s", o["number"], attempts, wait, err)
+
+
+async def deliver_now(order_id: int):
+    o = claim(order_id)
+    if o:
+        await deliver(o)
+
+
+async def retry_unsent():
+    """Every minute, sends emails that are due: failed ones after their wait, or ones whose sender
+    stopped (for example because the backend restarted)."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            with db() as conn:
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM orders WHERE email_wanted AND email_gave_up_at IS NULL "
+                    "AND next_email_at <= now() ORDER BY id LIMIT 20").fetchall()]
+            for oid in ids:
+                await deliver_now(oid)
+        except Exception as e:
+            log.error("email retry loop: %s", e)
+
+
+_background: set = set()
+
+
+def in_background(coro):
+    task = asyncio.create_task(coro)
+    _background.add(task)  # keeps a reference until it's done
+    task.add_done_callback(_background.discard)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     for _ in range(30):
@@ -106,7 +258,9 @@ async def lifespan(_app):
         except psycopg.OperationalError as e:
             log.warning("database not ready (%s), retrying", e)
             await asyncio.sleep(2)
+    task = asyncio.create_task(retry_unsent())
     yield
+    task.cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -136,9 +290,9 @@ def invalid(errors):
 
 @app.get("/api/healthz")
 def healthz():
-    if ORDERS_ENABLED and not EMAIL_DRY_RUN:
-        return JSONResponse({"ok": False, "error": "ORDERS_ENABLED=1 needs order emails, which this "
-                             "version doesn't send yet. Leave it at 0."}, status_code=503)
+    if ORDERS_ENABLED and not EMAIL_DRY_RUN and SMTP_TOKEN in ("", SMTP_TOKEN_PLACEHOLDER):
+        return JSONResponse({"ok": False, "error": "SMTP_TOKEN is missing or still the placeholder. "
+                             "Add the Proton token, or set ORDERS_ENABLED=0."}, status_code=503)
     try:
         with db() as conn:
             conn.execute("SELECT 1 FROM orders LIMIT 1")
@@ -165,6 +319,8 @@ class OrderIn(BaseModel):
     date: date
     notes: str = Field(default="", max_length=2000)
     items: list[Line] = Field(min_length=1, max_length=30)
+    # The total the customer saw. If the menu's prices give a different one, nothing is saved.
+    total_cents: int = Field(ge=0)
     # Hidden spam trap: people never see it, bots fill it in. Not saved.
     trap: str = Field(default="", max_length=500)
 
@@ -201,7 +357,7 @@ async def place_order(request: Request):
         # Visible, so a real customer whose browser filled it in by mistake isn't told it worked.
         log.info("order refused by the spam trap")
         return problem("Sorry, your order couldn't be placed. Please refresh the page and try again.")
-    name, email = order.name.strip(), order.email.strip()
+    name, email = " ".join(order.name.split()), order.email.strip()
     if not name:
         return problem("Please add your name.")
     if not EMAIL_RE.match(email):
@@ -240,13 +396,18 @@ async def place_order(request: Request):
         lines.append({"id": l.id, "name": item.name, "size": l.size, "qty": l.qty,
                       "price_cents": price, "line_cents": price * l.qty})
 
+    if total != order.total_cents:
+        log.info("order refused: cart total %s, menu total %s", money(order.total_cents), money(total))
+        return problem(PRICES_CHANGED, 409)
+
     ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
     if too_many(ip):
         return problem("Too many orders at once. Please wait a few minutes and try again.", 429)
     with db() as conn:
         row = conn.execute(
             "INSERT INTO orders (order_key, name, email, phone, method, address, day, pay, notes, "
-            "items, total_cents) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "items, total_cents, email_wanted, next_email_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, true, now()) "
             "ON CONFLICT (order_key) DO NOTHING RETURNING id",
             (order.order_key, name, email, order.phone.strip(), order.method,
              order.address.strip() if order.method == "Local delivery" else "", order.date, order.pay,
@@ -255,4 +416,5 @@ async def place_order(request: Request):
             return existing(conn, order.order_key)
     number = f"CC-{1000 + row[0]}"
     log.info("order %s saved, total %s", number, money(total))
+    in_background(deliver_now(row[0]))  # answer the customer now, email right after
     return {"ok": True, "number": number, "total_cents": total}
