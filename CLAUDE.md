@@ -135,7 +135,7 @@ and one publish.
 - `style.css`: the look. Colors are defined at the top as `--cream`, `--brown`, `--cocoa`, `--tan`, `--rose`, etc.
 - `images/`: photos and icons, named by what they show (`cookies.jpg`, not `IMG_4032.jpg`).
 - `my-plan.md` and `reminders/`: her private to-do list and calendar files (gitignored, never published).
-- `Dockerfile`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/how-it-works.md`: hosting
+- `Dockerfile`, `app/`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/`: hosting and the order backend
   setup. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
   folder, plus everything in `images/`, go on the public website.
 
@@ -172,11 +172,14 @@ Match the existing sections: same fonts, colors, and card style. Put it where it
 ask her if she'd prefer it somewhere else. Keep it simple.
 
 ### "Can people order on the website?"
-Yes, by email: the cart and order form open an email to her with the order filled in. The site doesn't
-store orders or take payments itself.
+Yes. Customers tap **Place my order** and the order backend in `app/` saves it, emails it to
+orders@ashleylates.com (Reply goes to the customer) and emails the customer a copy. Payment is still
+Venmo or cash, arranged by Ashley when she confirms. The backend reads prices from `index.html` and
+closed days from `blocked-days.js`, so changing those works exactly as before. Keep each item's
+`data-id` the same when editing it, and give a new item its own `data-id`.
 
-If she wants more than that (saved orders, an admin page, card payments, automatic emails), it's
-possible, but it needs a backend and a database. That's a project to do with Chris, so tell her it's a
+If she wants more than that (an admin page, card payments, changing the emails), it's
+possible, but it changes the backend. That's a project to do with Chris, so tell her it's a
 great idea, add it to "Later" in `my-plan.md`, and suggest she bring it to him. Don't start it in a
 session with only Ashley. With Chris, follow `docs/add-a-backend.md`.
 

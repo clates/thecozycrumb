@@ -612,3 +612,9 @@ html { scroll-padding-top: 84px; }
   font-size: 0.9rem;
 }
 .footer p { margin: 0; }
+
+/* Checkout extras */
+.order-form .optional { color: var(--muted); font-weight: 400; font-size: 0.85em; }
+.order-form .trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.send-order:disabled { opacity: 0.7; cursor: wait; }
+.link-button { background: none; border: 0; padding: 0; color: var(--cocoa); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }

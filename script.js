@@ -1,7 +1,8 @@
-// The Cozy Crumb: menu categories, cart, and order-by-email.
+// The Cozy Crumb: menu categories, cart, and checkout (orders go to Ashley's Orders sheet and inbox).
 // Everything runs in the visitor's browser; nothing is charged online.
 (function () {
-  var ORDER_EMAIL = 'orders@ashleylates.com';
+  // The order backend on this same website (app/ in this folder): saves the order and emails it to Ashley.
+  var ORDER_URL = '/api/orders';
   var STORE_KEY = 'cozy-crumb-cart';
 
   document.getElementById('year') && (document.getElementById('year').textContent = new Date().getFullYear());
@@ -50,7 +51,7 @@
       var key = item.dataset.id + (size ? '|' + size.value : '');
       var line = cart.find(function (l) { return l.key === key; });
       if (line) { line.qty += 1; }
-      else { cart.push({ key: key, name: item.dataset.name, size: size ? size.value : '', price: price, qty: 1 }); }
+      else { cart.push({ key: key, id: item.dataset.id, name: item.dataset.name, size: size ? size.value : '', price: price, qty: 1 }); }
       save(); render();
       bumpCart();
       showToast((size ? size.value + ' ' : '') + item.querySelector('h4').textContent + ' added to your cart!');
@@ -119,7 +120,7 @@
     });
     totalEl.textContent = money(total());
     var empty = cart.length === 0;
-    if (!empty) { document.getElementById('order-thanks').hidden = true; document.getElementById('order-backup').hidden = true; }
+    if (!empty) { document.getElementById('order-thanks').hidden = true; }
     emptyEl.hidden = !empty || !document.getElementById('order-thanks').hidden;
     totalRow.hidden = empty;
     form.hidden = empty;
@@ -215,6 +216,19 @@
   }
   drawCalendar();
 
+  var sendBtn = document.getElementById('send-order');
+  var sendError = document.getElementById('send-error');
+
+  function finish(number) {
+    document.getElementById('thanks-number').textContent = number ? ' (order ' + number + ')' : '';
+    document.getElementById('order-thanks').hidden = false;
+    cart = []; save();
+    form.reset(); addressField.hidden = true; resetCalendar();
+    render();
+    linesEl.innerHTML = '';
+    setTimeout(function () { dialog.scrollTop = 0; }, 50);
+  }
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     if (!dayInput.value) {
@@ -223,41 +237,42 @@
       return;
     }
     var f = new FormData(form);
-    var lines = cart.map(function (l) {
-      return '• ' + l.qty + ' × ' + l.name + (l.size ? ' (' + l.size + ')' : '') + ' — ' + money(l.price * l.qty);
-    });
-    var body = [
-      'Hi Ashley! I would like to place an order:',
-      '',
-      lines.join('\n'),
-      '',
-      'Total: ' + money(total()),
-      '',
-      'Name: ' + f.get('name'),
-      'Contact: ' + f.get('contact'),
-      'Pickup or delivery: ' + f.get('method') + (f.get('method') === 'Local delivery' ? '\nDelivery address: ' + f.get('address') : ''),
-      'Payment: ' + f.get('pay'),
-      'Preferred day: ' + f.get('day'),
-      f.get('notes') ? 'Notes: ' + f.get('notes') : ''
-    ].join('\n');
-    var subject = 'Cozy Crumb order from ' + f.get('name');
-    document.getElementById('order-text').value = 'To: ' + ORDER_EMAIL + '\nSubject: ' + subject + '\n\n' + body.trim();
-    var backup = document.getElementById('order-backup');
-    backup.hidden = false;
-    document.getElementById('order-thanks').hidden = false;
-    cart = []; save();
-    form.reset(); addressField.hidden = true; resetCalendar();
-    render();
-    linesEl.innerHTML = '';
-    setTimeout(function () { dialog.scrollTop = 0; }, 50);
-    window.location.href = 'mailto:' + ORDER_EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    var order = {
+      name: f.get('name'), email: f.get('email'), phone: f.get('phone'),
+      method: f.get('method'), address: f.get('method') === 'Local delivery' ? f.get('address') : '',
+      pay: f.get('pay'), date: picked, notes: f.get('notes'), website: f.get('website'),
+      // Only what was picked is sent. The website works out prices itself from the menu.
+      items: cart.map(function (l) { return { id: l.id || l.key.split('|')[0], size: l.size || '', qty: l.qty }; })
+    };
+    sendError.hidden = true;
+    sendBtn.disabled = true; sendBtn.textContent = 'Sending your order...';
+    // text/plain keeps this a "simple" request, which Google's web apps accept from any site
+    fetch(ORDER_URL, { method: 'POST', body: JSON.stringify(order), headers: { 'Content-Type': 'application/json' } })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (res) {
+          if (!r.ok || !res.ok) {
+            var err = new Error('failed');
+            err.message = typeof res.error === 'string' ? res.error : '';
+            throw err;
+          }
+          return res;
+        });
+      })
+      .then(function (res) { finish(res.number); })
+      .catch(function (err) {
+        sendError.hidden = false;
+        sendError.textContent = (err && err.message && err.message !== 'failed' && err.message !== 'Failed to fetch')
+          ? err.message
+          : 'Sorry, your order didn\'t go through. Please check your connection and tap Place my order again.';
+        sendError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      })
+      .then(function () { sendBtn.disabled = false; sendBtn.textContent = 'Place my order'; });
   });
 
   // Once the thank-you has been seen, the next visit to the cart starts fresh
   dialog.addEventListener('close', function () {
     if (cart.length === 0) {
       document.getElementById('order-thanks').hidden = true;
-      document.getElementById('order-backup').hidden = true;
       render();
     }
   });
@@ -265,7 +280,6 @@
   document.getElementById('back-to-menu').addEventListener('click', function () {
     if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
     document.getElementById('order-thanks').hidden = true;
-    document.getElementById('order-backup').hidden = true;
     render();
     document.getElementById('menu').scrollIntoView({ behavior: 'smooth' });
   });

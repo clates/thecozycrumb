@@ -20,6 +20,23 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build
         run: docker build -t "$IMAGE" .
+      - name: Build the backend
+        run: docker build -t "$IMAGE-app" app
+      - name: Test the backend
+        working-directory: app
+        run: |
+          pip install -q -r requirements.txt pytest
+          python -m pytest -q tests
+      - name: Write test settings
+        working-directory: deploy
+        run: |
+          {
+            echo POSTGRES_USER=cozycrumb
+            echo POSTGRES_DB=cozycrumb
+            echo POSTGRES_PASSWORD=ci-only
+            echo DATABASE_URL=postgresql://cozycrumb:ci-only@db:5432/cozycrumb
+            echo EMAIL_DRY_RUN=1
+          } > .env
       - name: Start it the way the server does
         working-directory: deploy
         run: |
@@ -29,6 +46,8 @@ jobs:
         run: |
           ip="$(docker inspect -f '{{.NetworkSettings.Networks.edge.IPAddress}}' "$(docker compose -f deploy/docker-compose.yml ps -q web)")"
           python3 deploy/check_site.py "http://$ip:8080"
+          curl -fsS "http://$ip:8080/api/healthz"
+          python3 deploy/check_orders.py "http://$ip:8080"
 
   # Off until the repository variable DEPLOY_ENABLED is "true" (docs/how-it-works.md).
   release:
@@ -55,6 +74,11 @@ jobs:
           context: .
           push: true
           tags: ${{ env.IMAGE }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: app
+          push: true
+          tags: ${{ env.IMAGE }}-app
       - name: Deploy
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
