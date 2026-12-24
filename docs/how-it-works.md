@@ -7,6 +7,7 @@ database, see [Add a backend and a database](add-a-backend.md).
 push to main -> check (build, start, check_site.py) -> push image -> deploy.sh on the server
 
 visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-web:8080 (nginx)
+                                                                      /api/ -> cozycrumb-backend:8080 -> db (Postgres)
 ```
 
 ## Files
@@ -19,6 +20,29 @@ visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-we
 | `deploy/deploy.sh` | Pulls and starts a commit's image, waits until it's healthy, otherwise restores the previous one |
 | `deploy/check_site.py` | Checks a running copy: pages match, linked files load, internal files aren't public |
 | `.github/workflows/site.yml` | Runs the above for pull requests (check only) and `main` (check and deploy) |
+| `app/` | The order backend (FastAPI): `POST /api/orders` and `GET /api/healthz`. Settings are listed at the top of `app/cozy/main.py` |
+| `deploy/check_orders.py` | Places test orders on a CI copy that has `ORDERS_ENABLED=1` and `EMAIL_DRY_RUN=1`. Never run it against the live site |
+| `deploy/backup.sh` | Nightly database backup. Installed by hand on the server, see [step 7](add-a-backend.md#7-back-up-the-database) |
+
+## Orders
+
+The website still takes orders by email. The backend is live but **ordering is switched off**
+(`ORDERS_ENABLED=0`): `POST /api/orders` returns a 503 and saves nothing. It can only be switched on
+once order emails exist, which is a later change. Until then the health check fails if
+`ORDERS_ENABLED=1` is set without `EMAIL_DRY_RUN=1`.
+
+How an order is checked:
+- The backend ignores prices from the browser. It reads, from the web container and cached for a
+  minute: `index.html` (each `article.item`'s `data-id`, `data-price` and `size-<id>` radios, prices in
+  dollars or dollars and cents), `blocked-days.js`, and `LEAD_DAYS` and `MONTHS_AHEAD` from `script.js`.
+  So prices, closed days and the lead time are only ever changed on the website.
+- The pickup and payment choices must match the form's radio values. `app/tests/test_rules.py` fails if
+  they don't.
+- Each order carries an `order_key` made by the browser. It's unique in the database, so a retry returns
+  the order that was already saved.
+- A hidden `trap` field catches bots. If it's filled in, the order is refused with an error.
+- Order numbers are `CC-` plus 1000 + the row id. Amounts are stored in cents.
+- Look at orders: `docker compose --env-file .deploy.env exec db psql -U cozycrumb -c "select id, created_at, name, day, total_cents from orders order by id desc limit 20"`.
 
 ## GitHub settings
 
@@ -36,7 +60,7 @@ at `ghcr.io/clates/thecozycrumb`, tagged with the commit SHA.
 
 | Path | What |
 |---|---|
-| `/srv/thecozycrumb/` | `docker-compose.yml`, `.deploy.env` (current image), `current_sha` |
+| `/srv/thecozycrumb/` | `docker-compose.yml`, `.deploy.env` (current image), `current_sha`, `.env` (backend settings and secrets, mode 600), `backup.sh` and `backups/` |
 | `/srv/caddy/sites/thecozycrumb.caddy` | The site's address and where Caddy sends it |
 | `/usr/local/sbin/thecozycrumb-deploy.sh` | Installed copy of `deploy/deploy.sh`, owned by root. CI can't update it |
 | `/home/deploy/.ssh/authorized_keys` | Limits the deploy key to that script |

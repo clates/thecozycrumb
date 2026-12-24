@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PRIVATE = ["CLAUDE.md", "CNAME", "_config.yml", "Dockerfile", "docs/how-it-works.md",
-           "deploy/deploy.sh", ".gitignore", ".git/config"]  # fmt: skip
+           "deploy/deploy.sh", "deploy/check_orders.py", "deploy/backup.sh", ".gitignore", ".git/config", "app/cozy/main.py"]  # fmt: skip
 
 
 class Links(HTMLParser):
