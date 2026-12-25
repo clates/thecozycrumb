@@ -4,6 +4,8 @@ This guide shows you how to add server-side code to the site, for things like sa
 page, Stripe or automatic emails, and a Postgres database to go with it. It's for Chris, or for Claude
 working with him.
 
+The Cozy Crumb already has its backend and database: steps 1 to 6 are done. Step 7, the backups, isn't.
+
 The website stays as it is. The backend runs next to it and answers everything under `/api/` and
 `/admin/` on the same address, so there are no DNS, Caddy or deploy script changes.
 
@@ -207,6 +209,7 @@ Never run `docker compose down -v` in `/srv/thecozycrumb`. It deletes the databa
 - **Work out prices and totals in the backend.** Anything sent by the browser can be changed.
 - **For card payments, use Stripe Checkout**, so card details never reach this server. Mark an order paid
   only from a webhook whose signature you've verified, and expect the same webhook more than once.
-- **Send email through a provider's API.** Hetzner blocks outbound ports 25 and 465 by default.
+- **Send email through a provider's API, or over SMTP on port 587.** Hetzner blocks outbound ports 25 and
+  465 by default.
 
 How the pieces fit together: [How the site is hosted](how-it-works.md).
