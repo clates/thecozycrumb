@@ -1,7 +1,7 @@
 # How the site is hosted (technical reference)
 
-The Cozy Crumb runs as containers on the same server as agentic-curriculum and other sites. For how the
-backend and database were added, and how to back them up, see [Add a backend and a database](add-a-backend.md).
+The Cozy Crumb runs in its own Docker Compose project. For backend setup and backups, see
+[Add a backend and a database](add-a-backend.md).
 
 ```
 merge to main -> check (build, start, check_site.py) -> push image -> deploy.sh on the server
@@ -62,14 +62,15 @@ at `ghcr.io/clates/thecozycrumb`, tagged with the commit SHA.
 | Path | What |
 |---|---|
 | `/srv/thecozycrumb/` | `docker-compose.yml`, `.deploy.env` (current image), `current_sha`, `.env` (backend settings and secrets, mode 600). Backups aren't installed yet: they will add `backup.sh` and `backups/` |
-| `/srv/caddy/sites/thecozycrumb.caddy` | The site's address and where Caddy sends it |
 | `/usr/local/sbin/thecozycrumb-deploy.sh` | Installed copy of `deploy/deploy.sh`, owned by root. CI can't update it |
 | `/home/deploy/.ssh/authorized_keys` | Limits the deploy key to that script |
 
-Caddy belongs to agentic-curriculum. An invalid file in `/srv/caddy/sites` stops it from restarting,
-which takes every site on the server down. Networks, permissions and reload commands:
-[server reference](https://github.com/clates/agentic-curriculum/blob/main/docs/reference/server.md) and
-[Host another site](https://github.com/clates/agentic-curriculum/blob/main/docs/how-to/host-another-site.md).
+## Shared HTTPS
+
+The private infrastructure repository owns Caddy, the site route, certificates and the external
+`edge` network. Only the web container joins that network, under the alias `cozycrumb-web` on
+port 8080. The backend and database use the project's default network. Deploying or rolling
+back the application leaves the proxy configuration unchanged.
 
 ## DNS
 
