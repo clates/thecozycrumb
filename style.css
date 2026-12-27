@@ -612,3 +612,6 @@ html { scroll-padding-top: 84px; }
   font-size: 0.9rem;
 }
 .footer p { margin: 0; }
+.traffic-notice { max-width: 65ch; margin: .5rem auto 0; }
+.traffic-notice summary { cursor: pointer; padding: .75rem 0; text-decoration: underline; }
+.traffic-notice p { margin-top: .75rem; text-align: left; }
