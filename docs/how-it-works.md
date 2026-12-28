@@ -1,10 +1,10 @@
 # How the site is hosted (technical reference)
 
-The Cozy Crumb runs as a container on the same server as agentic-curriculum. To add a backend or a
-database, see [Add a backend and a database](add-a-backend.md).
+The Cozy Crumb runs in its own Docker Compose project. For backend setup and backups, see
+[Add a backend and a database](add-a-backend.md).
 
 ```
-push to main -> check (build, start, check_site.py) -> push image -> deploy.sh on the server
+merge to main -> check (build, start, check_site.py) -> push image -> deploy.sh on the server
 
 visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-web:8080 (nginx)
                                                                       /api/ -> cozycrumb-backend:8080 -> db (Postgres)
@@ -80,22 +80,24 @@ How an order is checked:
 | `DEPLOY_SSH_KEY` | secret | private half of the deploy key, stored nowhere else |
 | `DEPLOY_KNOWN_HOSTS` | secret | the server's SSH host key line |
 
-`main` has no required reviews or checks, because Ashley publishes by pushing to it. Images are stored
+`main` only accepts changes through a pull request. No approval or passing check is required to merge.
+`.github/CODEOWNERS` requests Chris's review for hosting, backend and documentation changes. Images are stored
 at `ghcr.io/clates/thecozycrumb`, tagged with the commit SHA.
 
 ## Server
 
 | Path | What |
 |---|---|
-| `/srv/thecozycrumb/` | `docker-compose.yml`, `.deploy.env` (current image), `current_sha`, `.env` (backend settings and secrets, mode 600), `backup.sh` and `backups/` |
-| `/srv/caddy/sites/thecozycrumb.caddy` | The site's address and where Caddy sends it |
+| `/srv/thecozycrumb/` | `docker-compose.yml`, `.deploy.env` (current image), `current_sha`, `.env` (backend settings and secrets, mode 600). Backups aren't installed yet: they will add `backup.sh` and `backups/` |
 | `/usr/local/sbin/thecozycrumb-deploy.sh` | Installed copy of `deploy/deploy.sh`, owned by root. CI can't update it |
 | `/home/deploy/.ssh/authorized_keys` | Limits the deploy key to that script |
 
-Caddy belongs to agentic-curriculum. An invalid file in `/srv/caddy/sites` stops it from restarting,
-which takes both sites down. Networks, permissions and reload commands:
-[server reference](https://github.com/clates/agentic-curriculum/blob/main/docs/reference/server.md) and
-[Host another site](https://github.com/clates/agentic-curriculum/blob/main/docs/how-to/host-another-site.md).
+## Shared HTTPS
+
+The private infrastructure repository owns Caddy, the site route, certificates and the external
+`edge` network. Only the web container joins that network, under the alias `cozycrumb-web` on
+port 8080. The backend and database use the project's default network. Deploying or rolling
+back the application leaves the proxy configuration unchanged.
 
 ## DNS
 
