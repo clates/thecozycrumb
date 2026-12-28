@@ -35,15 +35,38 @@ customer straight away, and then emails it in the background through Proton's SM
   orders@. At most `CUSTOMER_EMAILS_PER_DAY` copies go out in 24 hours (default 40), and
   `CUSTOMER_EMAILS_PER_RECIPIENT_PER_DAY` to one address (default 2). Past a limit, the order is still
   saved and emailed to Ashley, and the skipped copy is logged and noted in `customer_skipped`.
+  A copy counts from just before it's sent (`customer_reserved_at`), so copies sent at the same moment
+  can't pass a limit together. If the mail server refuses it, it stops counting. If the outcome is
+  unknown, such as a dropped connection, it counts for 24 hours, and a retry doesn't count twice.
 
 If sending fails, it's retried after 1, 2, 4, 8 ... minutes (at most 6 hours apart) for
 `EMAIL_RETRY_DAYS` (default 7), with the same `Message-ID`. Then it logs `GAVE UP` and sets
-`email_gave_up_at`. Payment is still Venmo or cash, arranged by Ashley when she confirms.
+`email_gave_up_at`. Logs and `last_email_error` hold only the error's type and code. Payment is still
+Venmo or cash, arranged by Ashley when she confirms.
 
-The health check fails while ordering is on (`ORDERS_ENABLED`, default `1`) if `SMTP_TOKEN` is missing
-or still the placeholder `replace-with-proton-smtp-token`, so a deploy without working email rolls back.
+The backend logs in to the mail server when it starts and every 15 minutes, without sending anything.
+After a rejected login it tries again in 5 minutes, and after any other failure in about 30 seconds.
+`GET /api/healthz` reports the last result and never logs in itself:
+
+| Field | Value | Meaning |
+|---|---|---|
+| `email` | `ok` | The last login or send worked |
+| | `checking` | No login has finished since the backend started |
+| | `rejected` | The mail server refused the token, for example because it was revoked |
+| | `unreachable` | The last login failed for another reason |
+| | `not set up` | `SMTP_TOKEN` is missing or still the placeholder `replace-with-proton-smtp-token` |
+| | `dry run` | `EMAIL_DRY_RUN=1` |
+| `owner_emails_overdue` | `true` | An order's email to Ashley is still unsent after 30 minutes, or was given up on. The number of orders is in the log |
+
+While ordering is on (`ORDERS_ENABLED`, default `1`), the health check fails and new orders get a 503
+unless `email` is `ok` or `dry run`, so a deploy without working email rolls back. `unreachable` is
+allowed for 30 minutes after the last login that worked. Overdue emails don't fail the health check or
+stop orders. An order stops counting as overdue when its email is sent or its `email_wanted` is set to
+`false`.
+
 To pause ordering, set `ORDERS_ENABLED=0`: orders get a 503 and nothing is saved. Never set
-`EMAIL_DRY_RUN=1` on the server: orders would be saved but no one would be emailed.
+`EMAIL_DRY_RUN=1` on the server: orders would be saved but no one would be emailed. A dry run doesn't
+retry emails that failed earlier, so they stay unsent.
 
 Server settings in `/srv/thecozycrumb/.env` (never in this repository):
 
