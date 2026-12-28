@@ -16,6 +16,17 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # An empty database for the backend's own tests. The site started below has a separate one.
+    services:
+      test-db:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -24,6 +35,8 @@ jobs:
         run: docker build -t "$IMAGE-app" app
       - name: Test the backend
         working-directory: app
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/postgres
         run: |
           pip install -q -r requirements.txt pytest
           python -m pytest -q tests
@@ -35,7 +48,6 @@ jobs:
             echo POSTGRES_DB=cozycrumb
             echo POSTGRES_PASSWORD=ci-only
             echo DATABASE_URL=postgresql://cozycrumb:ci-only@db:5432/cozycrumb
-            echo ORDERS_ENABLED=1
             echo EMAIL_DRY_RUN=1
           } > .env
       - name: Start it the way the server does
@@ -49,11 +61,47 @@ jobs:
           python3 deploy/check_site.py "http://$ip:8080"
           curl -fsS "http://$ip:8080/api/healthz"
           python3 deploy/check_orders.py "http://$ip:8080" || { docker compose -f deploy/docker-compose.yml logs backend; exit 1; }
+          # The order emails were written (dry run): one to Ashley, one copy to the customer.
+          sleep 2
+          docker compose -f deploy/docker-compose.yml logs backend > backend.log
+          grep -q "dry run email to=orders@ashleylates.com" backend.log && grep -q "dry run email to=ci@example.com" backend.log \
+            || { cat backend.log; exit 1; }
+      # Dumps the test orders the way deploy/backup.sh does and restores it into a scratch database.
+      - name: Check a backup can be restored
+        working-directory: deploy
+        shell: bash # turns on pipefail
+        run: |
+          docker compose exec -T db createdb -U cozycrumb restore_check
+          docker compose exec -T db pg_dump -U cozycrumb -Fc cozycrumb \
+            | docker compose exec -T db pg_restore -U cozycrumb -d restore_check --exit-on-error
+          rows() { docker compose exec -T db psql -U cozycrumb -d "$1" -v ON_ERROR_STOP=1 -At -c "$2"; }
+          all="SELECT to_jsonb(o) FROM orders o ORDER BY id"
+          rows cozycrumb "$all" > "$RUNNER_TEMP/original"
+          rows restore_check "$all" > "$RUNNER_TEMP/restored"
+          diff "$RUNNER_TEMP/original" "$RUNNER_TEMP/restored"
+          # Both orders check_orders.py saved came back, each with its two emails marked as sent.
+          sent="$(rows restore_check "SELECT count(*) FROM orders WHERE email = 'ci@example.com' AND email_wanted
+            AND owner_emailed_at IS NOT NULL AND customer_emailed_at IS NOT NULL AND next_email_at IS NULL")"
+          [ "$sent" = 2 ] || { echo "PROBLEM: expected 2 restored orders with their emails sent, got $sent"; exit 1; }
+
+  # The cart and checkout in a real browser, with mock replies instead of the backend.
+  browser:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Playwright outside the repository
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund playwright@1.61.1
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test the checkout
+        run: NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --test tests/checkout.test.js
 
   # Off until the repository variable DEPLOY_ENABLED is "true" (docs/how-it-works.md).
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
-    needs: check
+    needs: [check, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # One release at a time.
