@@ -471,17 +471,30 @@ def invalid(errors):
     return problem("Something went wrong with your order. Please refresh the page and try again.")
 
 
+EMAIL_PROBLEMS = {
+    "not set up": "SMTP_TOKEN is missing or still the placeholder. Add the Proton token, or set ORDERS_ENABLED=0.",
+    "rejected": "The mail server refused the login. Replace SMTP_TOKEN, or set ORDERS_ENABLED=0.",
+    "checking": "The first login to the mail server hasn't finished yet.",
+    "unreachable": "The mail server can't be reached.",
+}
+
+
 @app.get("/api/healthz")
 def healthz():
-    if ORDERS_ENABLED and not EMAIL_DRY_RUN and SMTP_TOKEN in ("", SMTP_TOKEN_PLACEHOLDER):
-        return JSONResponse({"ok": False, "error": "SMTP_TOKEN is missing or still the placeholder. "
-                             "Add the Proton token, or set ORDERS_ENABLED=0."}, status_code=503)
-    try:
-        with db() as conn:
-            conn.execute("SELECT 1 FROM orders LIMIT 1")
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": f"database: {e}"}, status_code=503)
-    return {"ok": True, "orders_enabled": ORDERS_ENABLED}
+    """Public, so it only says what kind of problem there is."""
+    status = {"orders_enabled": ORDERS_ENABLED, **email_health()}
+    error = None
+    if ORDERS_ENABLED and not email_ready():
+        error = EMAIL_PROBLEMS.get(status["email"], "Email isn't working.")
+    else:
+        try:
+            with db() as conn:
+                conn.execute("SELECT 1 FROM orders LIMIT 1")
+        except Exception as e:
+            error = f"database: {describe(e)}"
+    if error:
+        return JSONResponse({"ok": False, "error": error, **status}, status_code=503)
+    return {"ok": True, **status}
 
 
 class Line(BaseModel):
@@ -581,6 +594,9 @@ async def place_order(request: Request):
     with db() as conn:  # before reading the menu, so a retry is answered even if that's down or changed
         if (answer := already_saved(conn, order)):
             return answer
+    if not email_ready():  # Ashley wouldn't hear about a new order
+        log.error("order refused: email is %s", email_status())
+        return problem(CLOSED, 503)
     try:
         menu, blocked, rules = await site_rules()
     except Exception as e:

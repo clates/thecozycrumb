@@ -4,7 +4,7 @@ The Cozy Crumb runs in its own Docker Compose project. For backend setup and bac
 [Add a backend and a database](add-a-backend.md).
 
 ```
-merge to main -> check (build, start, check_site.py) -> push image -> deploy.sh on the server
+merge to main -> check (build, test, start, check_site.py, check_orders.py) -> browser -> push image -> deploy.sh on the server
 
 visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-web:8080 (nginx)
                                                                       /api/ -> cozycrumb-backend:8080 -> db (Postgres)
@@ -22,6 +22,8 @@ visitor -> thecozycrumb.ashleylates.com -> Caddy (shared, HTTPS) -> cozycrumb-we
 | `.github/workflows/site.yml` | Runs the above for pull requests (check only) and `main` (check and deploy) |
 | `app/` | The order backend (FastAPI): `POST /api/orders` and `GET /api/healthz`. Settings are listed at the top of `app/cozy/main.py` |
 | `deploy/check_orders.py` | Places test orders on a CI copy that has `EMAIL_DRY_RUN=1`. Never run it against the live site |
+| `app/tests/` | The backend's tests. `test_mail_postgres.py` is skipped unless `TEST_DATABASE_URL` is set, as it is in CI. Never set it to the live database |
+| `tests/checkout.test.js` | Tests the cart and checkout in a real browser, with mock replies instead of the backend |
 | `deploy/backup.sh` | Nightly database backup. Installed by hand on the server, see [step 7](add-a-backend.md#7-back-up-the-database) |
 
 ## Orders
@@ -46,10 +48,14 @@ Venmo or cash, arranged by Ashley when she confirms.
 
 The backend logs in to the mail server when it starts and every 15 minutes, without sending anything.
 After a rejected login it tries again in 5 minutes, and after any other failure in about 30 seconds.
-`GET /api/healthz` reports the last result and never logs in itself:
+`GET /api/healthz` reports the last result and never logs in itself. It's public, so it leaves out
+addresses, counts, and the text of mail server and database errors:
 
 | Field | Value | Meaning |
 |---|---|---|
+| `ok` | `true` or `false` | Whether the health check passes: 200 if it does, 503 if not |
+| `error` | text | The kind of problem. Only there when `ok` is `false` |
+| `orders_enabled` | `true` or `false` | The `ORDERS_ENABLED` setting |
 | `email` | `ok` | The last login or send worked |
 | | `checking` | No login has finished since the backend started |
 | | `rejected` | The mail server refused the token, for example because it was revoked |
@@ -85,8 +91,16 @@ How an order is checked:
   So prices, closed days and the lead time are only ever changed on the website.
 - The pickup and payment choices must match the form's radio values. `app/tests/test_rules.py` fails if
   they don't.
-- Each order carries an `order_key` made by the browser, reused if the customer taps the button again.
-  It's unique in the database, so a retry returns the order that was already saved.
+- Each order carries an `order_key` made by the browser and unique in the database. The browser stores it
+  with the cart's items, but no customer details, so a retry reuses it, even after a refresh. Changing the
+  cart or finishing the order clears it.
+- A retry with the same details gets the saved order's number and total. Nothing is saved or emailed
+  again. Extra spaces, capitals in the email address and an address sent with a pickup order don't count
+  as differences.
+- A retry with different details is refused (409) and the saved order stays as it was. The customer is
+  asked to email orders@ashleylates.com to change it.
+- Retries are answered before the email, menu, calendar and price checks, so they still work while email
+  is down. `ORDERS_ENABLED=0` refuses them too.
 - The browser refreshes saved cart prices from the page when it loads, and sends the total the customer
   saw. If the menu gives a different total, the order is refused (409) and the customer is asked to
   refresh and check the new total.

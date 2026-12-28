@@ -4,6 +4,7 @@ import smtplib
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
 from cozy import main
 
@@ -174,3 +175,62 @@ def test_errors_are_described_without_their_text():
     assert main.describe(rejected()) == "SMTPAuthenticationError (535)"
     assert main.describe(refused) == "SMTPRecipientsRefused (550)"
     assert main.describe(TimeoutError("host secret")) == "TimeoutError"
+
+
+# ---- GET /api/healthz ----
+class WorkingDatabase:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, *_):
+        pass
+
+
+@pytest.fixture
+def health(monkeypatch):
+    monkeypatch.setattr(main, "ORDERS_ENABLED", True)
+    monkeypatch.setattr(main, "db", WorkingDatabase)
+    return lambda: TestClient(main.app).get("/api/healthz")
+
+
+def test_endpoint_follows_the_mail_login(monkeypatch, health):
+    fake_smtp(monkeypatch)
+    r = health()
+    assert r.status_code == 503 and r.json()["email"] == "checking"
+    check()
+    r = health()
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "orders_enabled": True, "email": "ok", "owner_emails_overdue": False}
+    seen = fake_smtp(monkeypatch, rejected())
+    check()
+    r = health()
+    assert r.status_code == 503 and r.json()["ok"] is False and r.json()["email"] == "rejected"
+    assert SECRET not in r.text and "535" not in r.text and "@" not in r.text
+    assert seen == ["login"]  # from check(), not from the request
+
+
+def test_endpoint_passes_with_a_bad_login_while_ordering_is_off(monkeypatch, health):
+    monkeypatch.setattr(main, "ORDERS_ENABLED", False)
+    monkeypatch.setattr(main, "_mail", main.MailState(login="rejected"))
+    r = health()
+    assert r.status_code == 200 and r.json()["email"] == "rejected"
+
+
+def test_overdue_emails_are_reported_without_failing_the_endpoint(monkeypatch, health):
+    monkeypatch.setattr(main, "_mail", main.MailState(login="ok", overdue=3))
+    r = health()
+    assert r.status_code == 200 and r.json()["owner_emails_overdue"] is True
+
+
+def test_endpoint_hides_database_details(monkeypatch, health):
+    def no_database():
+        raise RuntimeError(f"connection failed for user cozycrumb {SECRET}")
+
+    monkeypatch.setattr(main, "_mail", main.MailState(login="ok"))
+    monkeypatch.setattr(main, "db", no_database)
+    r = health()
+    assert r.status_code == 503 and r.json()["error"] == "database: RuntimeError"
+    assert SECRET not in r.text and "cozycrumb" not in r.text

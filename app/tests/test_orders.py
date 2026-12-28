@@ -137,6 +137,24 @@ def test_retries_are_answered_without_the_menu(orders, monkeypatch):
     assert place(order_key="another-key-0123456789").status_code == 503
 
 
+def test_rejected_mail_login_pauses_new_orders_but_not_retries(orders, monkeypatch):
+    first = place()
+
+    async def menu_was_read():
+        raise AssertionError("read the menu for an order that can't be taken")
+
+    monkeypatch.setattr(main, "site_rules", menu_was_read)
+    monkeypatch.setattr(main, "EMAIL_DRY_RUN", False)
+    monkeypatch.setattr(main, "SMTP_TOKEN", "test-token")
+    monkeypatch.setattr(main, "_mail", main.MailState(login="rejected"))
+    again = place()
+    assert again.status_code == 200 and again.json() == first.json()
+    assert_refused_as_changed(place(notes="No nuts"))
+    new = place(order_key="another-key-0123456789")
+    assert new.status_code == 503 and new.json() == {"ok": False, "error": main.CLOSED}
+    assert len(orders.rows) == 1
+
+
 def test_same_order_twice_at_once_gets_the_same_answer(orders):
     first = place()
     orders.hide_first_lookup = True

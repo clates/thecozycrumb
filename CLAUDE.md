@@ -143,8 +143,8 @@ and one publish.
 - `style.css`: the look. Colors are defined at the top as `--cream`, `--brown`, `--cocoa`, `--tan`, `--rose`, etc.
 - `images/`: photos and icons, named by what they show (`cookies.jpg`, not `IMG_4032.jpg`).
 - `my-plan.md` and `reminders/`: her private to-do list and calendar files (gitignored, never published).
-- `Dockerfile`, `app/`, `deploy/`, `.github/`, `CNAME`, `_config.yml` and `docs/`: hosting and the order backend
-  setup. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
+- `Dockerfile`, `app/`, `deploy/`, `tests/`, `.github/`, `CNAME`, `_config.yml` and `docs/`: hosting, the order
+  backend and the checks. **Don't touch these** (see guardrails). Only `.html`, `.css`, `.js` and `.svg` files in the main
   folder, plus everything in `images/`, go on the public website.
 
 The pages are deliberately plain HTML, CSS and JavaScript with no build step. Keep them that way.
@@ -182,7 +182,9 @@ ask her if she'd prefer it somewhere else. Keep it simple.
 ### "Can people order on the website?"
 Yes. Customers tap **Place my order** and the order backend in `app/` saves it, emails it to
 orders@ashleylates.com (Reply goes to the customer) and emails the customer a copy. Payment is still
-Venmo or cash, arranged by Ashley when she confirms. The backend reads prices from `index.html`, closed
+Venmo or cash, arranged by Ashley when she confirms. To change an order they've placed, customers email
+that address. If the backend can't log in to email, it pauses new orders and asks customers to email them
+instead: that's one for Chris. The backend reads prices from `index.html`, closed
 days from `blocked-days.js` and the lead time from `script.js`, so changing those works exactly as
 before. Prices can include cents (`data-price="12.50"`). Keep each item's `data-id` the same when
 editing it, and give a new item its own `data-id`. Adding or renaming a pickup or payment choice changes
