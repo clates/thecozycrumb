@@ -53,11 +53,42 @@ jobs:
           docker compose -f deploy/docker-compose.yml logs backend > backend.log
           grep -q "dry run email to=orders@ashleylates.com" backend.log && grep -q "dry run email to=ci@example.com" backend.log \
             || { cat backend.log; exit 1; }
+      # Dumps the test order the way deploy/backup.sh does and restores it into a scratch database.
+      - name: Check a backup can be restored
+        working-directory: deploy
+        shell: bash # turns on pipefail
+        run: |
+          docker compose exec -T db createdb -U cozycrumb restore_check
+          docker compose exec -T db pg_dump -U cozycrumb -Fc cozycrumb \
+            | docker compose exec -T db pg_restore -U cozycrumb -d restore_check --exit-on-error
+          rows() { docker compose exec -T db psql -U cozycrumb -d "$1" -v ON_ERROR_STOP=1 -At -c "$2"; }
+          all="SELECT to_jsonb(o) FROM orders o ORDER BY id"
+          rows cozycrumb "$all" > "$RUNNER_TEMP/original"
+          rows restore_check "$all" > "$RUNNER_TEMP/restored"
+          diff "$RUNNER_TEMP/original" "$RUNNER_TEMP/restored"
+          # The one good order came back, with both emails marked as sent.
+          sent="$(rows restore_check "SELECT count(*) FROM orders WHERE email = 'ci@example.com' AND email_wanted
+            AND owner_emailed_at IS NOT NULL AND customer_emailed_at IS NOT NULL AND next_email_at IS NULL")"
+          [ "$sent" = 1 ] || { echo "PROBLEM: expected 1 restored order with its emails sent, got $sent"; exit 1; }
+
+  # The cart and checkout in a real browser, with mock replies instead of the backend.
+  browser:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Playwright outside the repository
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund playwright@1.61.1
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test the checkout
+        run: NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --test tests/checkout.test.js
 
   # Off until the repository variable DEPLOY_ENABLED is "true" (docs/how-it-works.md).
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
-    needs: check
+    needs: [check, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # One release at a time.
