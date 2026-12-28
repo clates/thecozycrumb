@@ -211,16 +211,17 @@
     <ul class="cart-lines" id="cart-lines"></ul>
     <p class="cart-total" id="cart-total-row">Total: <strong id="cart-total">$0</strong></p>
     <form class="order-form" id="order-form">
-      <label>Your name <input name="name" autocomplete="name" required></label>
-      <label>Email <input type="email" name="email" autocomplete="email" required placeholder="So I can send your confirmation"></label>
-      <label>Phone <span class="optional">(optional)</span> <input type="tel" name="phone" autocomplete="tel"></label>
+      <fieldset class="order-fields" id="order-fields">
+      <label>Your name <input name="name" autocomplete="name" maxlength="120" required></label>
+      <label>Email <input type="email" name="email" autocomplete="email" maxlength="200" required placeholder="So I can send your confirmation"></label>
+      <label>Phone <span class="optional">(optional)</span> <input type="tel" name="phone" autocomplete="tel" maxlength="40"></label>
       <div class="trap" aria-hidden="true"><label>Leave this empty <input name="cc_hp_extra" tabindex="-1" autocomplete="off"></label></div>
       <fieldset>
         <legend>Pickup or delivery?</legend>
         <label><input type="radio" name="method" value="Porch pickup in Herndon" checked> Porch pickup in Herndon</label>
         <label><input type="radio" name="method" value="Local delivery"> Local delivery (within 10 miles)</label>
       </fieldset>
-      <label id="address-field" hidden>Delivery address <textarea name="address" rows="2" autocomplete="street-address" placeholder="Street, city and zip"></textarea></label>
+      <label id="address-field" hidden>Delivery address <textarea name="address" rows="2" maxlength="500" autocomplete="street-address" placeholder="Street, city and zip"></textarea></label>
       <fieldset>
         <legend>How would you like to pay?</legend>
         <label><input type="radio" name="pay" value="Venmo" checked> Venmo (I'll send a link with your confirmation)</label>
@@ -242,19 +243,18 @@
         <p class="cal-error" id="cal-error" role="alert" hidden>Please choose a day for your order.</p>
       </div>
       <p class="form-hint">Please allow 1–2 days for baking.</p>
-      <label>Anything else I should know? <textarea name="notes" rows="2" placeholder="Allergies, special requests, gift notes..."></textarea></label>
+      <label>Anything else I should know? <textarea name="notes" rows="2" maxlength="2000" placeholder="Allergies, special requests, gift notes..."></textarea></label>
       <p class="form-hint"><strong>Allergens:</strong> Made in a home kitchen that also handles wheat, dairy, eggs, and nuts.</p>
       <button type="submit" class="send-order" id="send-order">Place my order</button>
       <p class="form-hint">Nothing is charged online. I'll email you to confirm your baking day, usually within 1–2 hours.</p>
-      <p class="cal-error" id="send-error" role="alert" hidden>Something went wrong sending your order. Please try again in a moment.</p>
+      <p class="cal-error" id="send-error" role="alert" hidden></p>
+      </fieldset>
     </form>
     <div class="thanks" id="order-thanks" hidden>
       <div class="thanks-icon" aria-hidden="true">🍪</div>
       <h3>Thank you for your order!</h3>
-      <p id="thanks-sent">Your order is in<span id="thanks-number"></span>. A copy is on its way to your email, and I'll confirm your baking day, usually within 1–2 hours.</p>
+      <p id="thanks-sent">Your order is in<span id="thanks-number"></span>. You should get a copy by email soon, and I'll confirm your baking day, usually within 1–2 hours.</p>
       <button type="button" class="back-to-menu" id="back-to-menu">Back to the menu</button>
-    </div>
-      <p class="copy-status" role="status"></p>
     </div>
   </dialog>
 

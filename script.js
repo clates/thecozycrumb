@@ -22,6 +22,9 @@
     return item.dataset.price ? toCents(item.dataset.price) : null;
   }
   var STORE_KEY = 'cozy-crumb-cart';
+  var PENDING_KEY = 'cozy-crumb-pending'; // the order key for this cart, so a retry after a refresh reuses it
+  var MAX_QTY = 50;                       // most of one item per order (same limit in app/cozy/main.py)
+  var ORDER_EMAIL = 'orders@ashleylates.com';
 
   document.getElementById('year') && (document.getElementById('year').textContent = new Date().getFullYear());
 
@@ -53,21 +56,37 @@
 
   // ---- Cart ----
   var cart = load();
-  var orderKey = null; // made once per checkout, and sent again if the customer has to retry
+  var pending = null;  // { key, items }: made once per checkout, and sent again if the customer has to retry
+  var sending = false; // true while an order is on its way, when the cart and form can't change
   function load() {
     var saved;
-    try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch (e) { saved = []; }
+    try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) {}
+    if (!Array.isArray(saved)) return [];
     // Prices saved earlier may be out of date: use today's prices from the menu on this page,
-    // and drop anything that's no longer on it.
+    // and drop anything that's no longer on it. Older carts could also hold more than MAX_QTY.
     return saved.map(function (l) {
+      if (!l) return null;
       var id = l.id || String(l.key).split('|')[0];
       var cents = menuPrice(id, l.size || '');
-      return cents === null ? null : { key: l.key, id: id, name: l.name, size: l.size || '', cents: cents, qty: l.qty };
+      var qty = Math.min(Math.floor(Number(l.qty)), MAX_QTY);
+      if (cents === null || !(qty >= 1)) return null;
+      return { key: l.key, id: id, name: l.name, size: l.size || '', cents: cents, qty: qty };
     }).filter(Boolean);
   }
   function save() {
-    orderKey = null; // the cart changed, so this is a new order
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(cart)); } catch (e) {}
+    pending = null; // the cart changed, so this is a new order
+    try {
+      localStorage.removeItem(PENDING_KEY);
+      localStorage.setItem(STORE_KEY, JSON.stringify(cart));
+    } catch (e) {}
+  }
+  // The key for ordering exactly this cart. Customer details are never saved with it.
+  function checkoutKey() {
+    var items = JSON.stringify(cart.map(function (l) { return [l.id, l.size, l.qty]; }));
+    try { pending = JSON.parse(localStorage.getItem(PENDING_KEY)) || pending; } catch (e) {}
+    if (!pending || !pending.key || pending.items !== items) pending = { key: newOrderKey(), items: items };
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (e) {}
+    return pending.key;
   }
   function newOrderKey() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -78,11 +97,16 @@
 
   document.querySelectorAll('.item .add').forEach(function (btn) {
     btn.addEventListener('click', function () {
+      if (sending) { showToast('Your order is being sent. One moment, please!'); return; }
       var item = btn.closest('.item');
       var size = item.querySelector('.sizes input:checked');
       var cents = toCents(size ? size.dataset.price : item.dataset.price);
       var key = item.dataset.id + (size ? '|' + size.value : '');
       var line = cart.find(function (l) { return l.key === key; });
+      if (line && line.qty >= MAX_QTY) {
+        showToast('You can order up to ' + MAX_QTY + ' of one item here. For more, email ' + ORDER_EMAIL + '.');
+        return;
+      }
       if (line) { line.qty += 1; }
       else { cart.push({ key: key, id: item.dataset.id, name: item.dataset.name, size: size ? size.value : '', cents: cents, qty: 1 }); }
       save(); render();
@@ -141,6 +165,7 @@
       li.querySelector('.qty').textContent = l.qty;
       li.querySelector('.line-price').textContent = money(l.cents * l.qty);
       li.querySelectorAll('button').forEach(function (b) {
+        b.disabled = sending || (b.dataset.act === 'plus' && l.qty >= MAX_QTY);
         b.addEventListener('click', function () {
           var act = b.dataset.act;
           if (act === 'plus') l.qty += 1;
@@ -161,6 +186,7 @@
 
   function openCart() {
     render();
+    updateAddress(); // some browsers bring back the delivery choice after a refresh
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
   }
   document.getElementById('cart-button').addEventListener('click', openCart);
@@ -169,13 +195,12 @@
 
   // Show the address box only for delivery
   var addressField = document.getElementById('address-field');
-  form.querySelectorAll('input[name="method"]').forEach(function (r) {
-    r.addEventListener('change', function () {
-      var delivery = form.querySelector('input[name="method"]:checked').value === 'Local delivery';
-      addressField.hidden = !delivery;
-      addressField.querySelector('textarea').required = delivery;
-    });
-  });
+  function updateAddress() {
+    var delivery = form.querySelector('input[name="method"]:checked').value === 'Local delivery';
+    addressField.hidden = !delivery;
+    addressField.querySelector('textarea').required = delivery;
+  }
+  form.querySelectorAll('input[name="method"]').forEach(function (r) { r.addEventListener('change', updateAddress); });
 
   // ---- Calendar: pick a day; blocked days and the lead time are greyed out ----
   var LEAD_DAYS = 2;            // earliest day = today + 2 (1–2 day lead time)
@@ -252,27 +277,41 @@
   var sendBtn = document.getElementById('send-order');
   var sendError = document.getElementById('send-error');
 
+  function setSending(on) {
+    sending = on;
+    document.getElementById('order-fields').disabled = on;
+    sendBtn.textContent = on ? 'Sending your order...' : 'Place my order';
+    render();
+  }
+
+  // Without a clear answer the order may still have been saved, so never say that it failed.
+  function unclear(why) {
+    return why + ', so I\'m not sure your order came through. Please tap Place my order again without changing ' +
+      'anything, and it won\'t be placed twice. If that doesn\'t work, email me at ' + ORDER_EMAIL + '.';
+  }
+
   function finish(number) {
     document.getElementById('thanks-number').textContent = number ? ' (order ' + number + ')' : '';
     document.getElementById('order-thanks').hidden = false;
     cart = []; save();
-    form.reset(); addressField.hidden = true; resetCalendar();
+    form.reset(); updateAddress(); resetCalendar();
     render();
     linesEl.innerHTML = '';
     setTimeout(function () { dialog.scrollTop = 0; }, 50);
+    if (!dialog.open) showToast('Thank you! Your order is in.');
   }
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
+    if (sending) return;
     if (!dayInput.value) {
       calError.hidden = false;
       calError.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     var f = new FormData(form);
-    if (!orderKey) orderKey = newOrderKey();
     var order = {
-      order_key: orderKey,
+      order_key: checkoutKey(),
       name: f.get('name'), email: f.get('email'), phone: f.get('phone'),
       method: f.get('method'), address: f.get('method') === 'Local delivery' ? f.get('address') : '',
       pay: f.get('pay'), date: picked, notes: f.get('notes'), trap: f.get('cc_hp_extra') || '',
@@ -282,27 +321,28 @@
       total_cents: total()
     };
     sendError.hidden = true;
-    sendBtn.disabled = true; sendBtn.textContent = 'Sending your order...';
+    setSending(true);
     fetch(ORDER_URL, { method: 'POST', body: JSON.stringify(order), headers: { 'Content-Type': 'application/json' } })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (res) {
           if (!r.ok || !res.ok) {
-            var err = new Error(typeof res.error === 'string' ? res.error : '');
-            err.fromServer = true;
+            var err = new Error('order not confirmed');
+            err.forCustomer = (typeof res.error === 'string' && res.error) || unclear('Something went wrong on my end');
             throw err;
           }
           return res;
         });
       })
-      .then(function (res) { finish(res.number); })
-      .catch(function (err) {
+      .then(function (res) {
+        setSending(false);
+        finish(res.number);
+      }, function (err) {
+        setSending(false);
         sendError.hidden = false;
-        sendError.textContent = (err && err.fromServer && err.message)
-          ? err.message
-          : 'Sorry, your order didn\'t go through. Please check your connection and tap Place my order again.';
+        sendError.textContent = err.forCustomer || unclear('I couldn\'t get an answer over your connection');
         sendError.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      })
-      .then(function () { sendBtn.disabled = false; sendBtn.textContent = 'Place my order'; });
+        if (!dialog.open) showToast('Please check your order. There\'s a note in your cart.');
+      });
   });
 
   // Once the thank-you has been seen, the next visit to the cart starts fresh
