@@ -95,7 +95,10 @@ MIGRATIONS = [
 # Must match the order form's radio values in index.html (checked by app/tests/test_rules.py).
 METHODS = ("Porch pickup in Herndon", "Local delivery")
 PAYS = ("Venmo", "Cash at pickup/delivery")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# One plain address. Quotes, commas, <>, % and ! are left out on purpose: mail software can read them
+# as a different or second recipient.
+_LOCAL, _LABEL = r"[A-Za-z0-9_+'&=~-]+", r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+EMAIL_RE = re.compile(rf"(?=[^@]{{1,64}}@){_LOCAL}(?:\.{_LOCAL})*@(?:{_LABEL}\.)+(?=[A-Za-z]){_LABEL}")
 
 CLOSED = "Ordering on the website is paused. Please email your order to orders@ashleylates.com."
 PRICES_CHANGED = ("Prices have changed since you added these to your cart. Please refresh the page "
@@ -275,16 +278,38 @@ async def bad_request(_request, exc):
     return invalid(exc.errors())
 
 
+CHOOSE = "Please choose pickup or delivery and how you'd like to pay."
+EMPTY_CART = "Your cart looks empty. Please add something and try again."
+CHANGED_RETRY = ("We already got an order from this checkout, and some details are different this time. To "
+                 "change your order, please email orders@ashleylates.com instead of ordering again.")
+TOO_LONG = {
+    "name": "That name is too long. Please shorten it.",
+    "address": "That address is too long. Please shorten it.",
+    "notes": "Your notes are too long. Please shorten them.",
+    "items": "There are too many different items in your cart. Please remove some and try again.",
+}
+# Most important first: only one problem is shown at a time.
+FIELD_PROBLEMS = {
+    "email": "Please check your email address.",
+    "date": "Please choose a day for your order.",
+    "name": "Please add your name.",
+    "phone": "Please check your phone number.",
+    "address": "Please check your delivery address.",
+    "notes": "Please check your notes.",
+    "method": CHOOSE,
+    "pay": CHOOSE,
+    "qty": "Please choose between 1 and 50 of each item.",
+    "items": EMPTY_CART,
+    "id": EMPTY_CART,
+}
+
+
 def invalid(errors):
-    fields = {str(e["loc"][-1]) for e in errors if e.get("loc")}
-    if "email" in fields:
-        return problem("Please check your email address.")
-    if "date" in fields:
-        return problem("Please choose a day for your order.")
-    if "name" in fields:
-        return problem("Please add your name.")
-    if fields & {"items", "qty", "id"}:
-        return problem("Your cart looks empty. Please add something and try again.")
+    fields = {str(e["loc"][-1]): e["type"] for e in errors if e.get("loc")}
+    for field, msg in FIELD_PROBLEMS.items():
+        if field in fields:
+            too_long = fields[field] in ("string_too_long", "too_long")
+            return problem(TOO_LONG.get(field, msg) if too_long else msg)
     return problem("Something went wrong with your order. Please refresh the page and try again.")
 
 
@@ -338,9 +363,35 @@ def too_many(ip: str, limit: int = 5, window: float = 600) -> bool:
     return False
 
 
-def existing(conn, key: str):
-    row = conn.execute("SELECT id, total_cents FROM orders WHERE order_key = %s", (key,)).fetchone()
-    return row and {"ok": True, "number": f"CC-{1000 + row[0]}", "total_cents": row[1]}
+def clean_email(text: str) -> str | None:
+    """The address with a lowercase domain, or None if it isn't one plain address."""
+    text = text.strip()
+    if not EMAIL_RE.fullmatch(text):
+        return None
+    local, domain = text.split("@")
+    return f"{local}@{domain.lower()}"
+
+
+def already_saved(conn, order: OrderIn):
+    """The answer for a cleaned-up order whose order_key is already saved, or None if it isn't. A retry
+    must match everything that was saved: otherwise the customer would think their change went through."""
+    row = conn.execute(
+        "SELECT id, name, email, phone, method, address, day, pay, notes, items, total_cents "
+        "FROM orders WHERE order_key = %s", (order.order_key,)).fetchone()
+    if row is None:
+        return None
+    order_id, name, email, phone, method, address, day, pay, notes, items, total = row
+    # Saving drops a size sent for an item that has none, so that's no difference here either.
+    no_sizes = {l["id"] for l in items if not l["size"]}
+    saved = (name, email.lower(), phone, method, address, day, pay, notes, total,
+             sorted((l["id"], l["size"], l["qty"]) for l in items))
+    sent = (order.name, order.email.lower(), order.phone, order.method, order.address, order.date,
+            order.pay, order.notes, order.total_cents,
+            sorted((l.id, "" if l.id in no_sizes else l.size, l.qty) for l in order.items))
+    if sent != saved:
+        log.info("order refused: a retry had different details")
+        return problem(CHANGED_RETRY, 409)
+    return {"ok": True, "number": f"CC-{1000 + order_id}", "total_cents": total}
 
 
 @app.post("/api/orders")
@@ -357,24 +408,27 @@ async def place_order(request: Request):
         # Visible, so a real customer whose browser filled it in by mistake isn't told it worked.
         log.info("order refused by the spam trap")
         return problem("Sorry, your order couldn't be placed. Please refresh the page and try again.")
-    name, email = " ".join(order.name.split()), order.email.strip()
-    if not name:
-        return problem("Please add your name.")
-    if not EMAIL_RE.match(email):
-        return problem("Please check your email address.")
+    # Cleaned up once, here, so saving an order and checking a retry use the same details.
+    order.name, order.email = " ".join(order.name.split()), clean_email(order.email) or ""
+    order.phone, order.notes = order.phone.strip(), order.notes.strip()
+    order.address = order.address.strip() if order.method == "Local delivery" else ""
+    if not order.name:
+        return problem(FIELD_PROBLEMS["name"])
+    if not order.email:
+        return problem(FIELD_PROBLEMS["email"])
     if order.method not in METHODS or order.pay not in PAYS:
-        return problem("Please choose pickup or delivery and how you'd like to pay.")
-    if order.method == "Local delivery" and not order.address.strip():
+        return problem(CHOOSE)
+    if order.method == "Local delivery" and not order.address:
         return problem("Please add your delivery address.")
+    with db() as conn:  # before reading the menu, so a retry is answered even if that's down or changed
+        if (answer := already_saved(conn, order)):
+            return answer
     try:
         menu, blocked, rules = await site_rules()
     except Exception as e:
         log.error("could not read the menu: %s", e)
         return problem("Sorry, ordering is having a hiccup. Please try again in a minute.", 503)
 
-    with db() as conn:
-        if (done := existing(conn, order.order_key)):  # a retry of an order that was already saved
-            return done
     msg = day_problem(order.date, datetime.now(TZ).date(), blocked, rules)
     if msg:
         return problem(msg)
@@ -409,11 +463,10 @@ async def place_order(request: Request):
             "items, total_cents, email_wanted, next_email_at) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, true, now()) "
             "ON CONFLICT (order_key) DO NOTHING RETURNING id",
-            (order.order_key, name, email, order.phone.strip(), order.method,
-             order.address.strip() if order.method == "Local delivery" else "", order.date, order.pay,
-             order.notes.strip(), json.dumps(lines), total)).fetchone()
+            (order.order_key, order.name, order.email, order.phone, order.method, order.address,
+             order.date, order.pay, order.notes, json.dumps(lines), total)).fetchone()
         if row is None:  # the same order arrived twice at once
-            return existing(conn, order.order_key)
+            return already_saved(conn, order)
     number = f"CC-{1000 + row[0]}"
     log.info("order %s saved, total %s", number, money(total))
     in_background(deliver_now(row[0]))  # answer the customer now, email right after

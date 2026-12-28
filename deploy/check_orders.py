@@ -9,6 +9,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -45,6 +46,11 @@ def main(base):
         ("an unknown item is refused", order(items=[{"id": "nope", "qty": 1}]), 400),
         ("a day that's too soon is refused", order(date=date.today().isoformat()), 400),
         ("a bad email is refused", order(email="not-an-email"), 400),
+        ("two email addresses are refused", order(email="ci@example.com,ci2@example.com"), 400),
+        ("an email with a name around it is refused", order(email="CI <ci@example.com>"), 400),
+        ("an email with quotes is refused", order(email='"ci"@example.com'), 400),
+        ("a quantity of 0 is refused", order(items=[{"id": item, "qty": 0}]), 400),
+        ("a quantity over 50 is refused", order(items=[{"id": item, "qty": 51}]), 400),
         ("delivery needs an address", order(method="Local delivery"), 400),
         ("an unknown payment choice is refused", order(pay="Bitcoin"), 400),
         ("the spam trap shows an error", order(trap="http://spam.example"), 400),
@@ -60,12 +66,36 @@ def main(base):
         print("ok     " if ok else "PROBLEM", what, status, res)
         problems += not ok
 
-    status, res = post(base, good)
-    ok = status == 200 and first is not None and res.get("number") == first.get("number")
-    print("ok     " if ok else "PROBLEM", "sending the same order again doesn't save it twice", status, res)
-    problems += not ok
+    def check(what, ok, *details):
+        nonlocal problems
+        print("ok     " if ok else "PROBLEM", what, *details)
+        problems += not ok
 
-    print(f"{len(checks) + 1} order checks: {problems} problems")
+    # Retries of the good order. Only new orders count toward the limit of 5 in 10 minutes.
+    number = (first or {}).get("number")
+    same = [("the same order again", {}),
+            ("the same order with other spaces and capitals", {"name": " CI  Test ", "email": " CI@Example.com "})]
+    for what, change in same:
+        status, res = post(base, {**good, **change})
+        check(f"{what} gets the same answer", status == 200 and number and res.get("number") == number, status, res)
+    changes = [
+        {"name": "Someone Else"}, {"email": "other@example.com"}, {"phone": "555-0100"}, {"notes": "Changed"},
+        {"pay": "Cash at pickup/delivery"}, {"method": "Local delivery", "address": "1 Test St"},
+        {"date": (day + timedelta(days=1)).isoformat()}, {"total_cents": cents},
+        {"items": [{"id": item, "qty": 1}], "total_cents": cents},
+    ]
+    for change in changes:
+        status, res = post(base, {**good, **change})
+        check(f"a retry with a different {' and '.join(change)} is refused",
+              status == 409 and set(res) == {"ok", "error"} and "orders@ashleylates.com" in res["error"], status, res)
+
+    twin = order()
+    with ThreadPoolExecutor(2) as pool:
+        (s1, r1), (s2, r2) = pool.map(lambda body: post(base, body), [twin, twin])
+    check("the same order twice at once is saved once",
+          s1 == s2 == 200 and r1.get("number") == r2.get("number") != number, s1, r1, s2, r2)
+
+    print(f"{len(checks) + len(same) + len(changes) + 1} order checks: {problems} problems")
     return 1 if problems else 0
 
 
