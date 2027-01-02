@@ -61,7 +61,8 @@ img { max-width: 100%; height: auto; display: block; }
 .top nav { display: flex; gap: 0.25rem; flex-wrap: wrap; }
 .top nav a { color: var(--muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; padding: 0.5rem 0.8rem; border-radius: 999px; }
 .top nav a:hover, .top nav a:focus-visible { color: var(--brown); background: var(--rose-soft); }
-html { scroll-padding-top: 84px; }
+/* overflow-x here as well as on body, or phones widen the page to fit the hero circle */
+html { scroll-padding-top: 84px; overflow-x: clip; }
 
 /* Hero: words on the left, photo on the right */
 .hero {
