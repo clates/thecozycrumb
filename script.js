@@ -365,6 +365,10 @@
   if (giftLink) giftLink.addEventListener('click', function () {
     document.getElementById('gift-backup').hidden = false;
   });
+  var reviewLink = document.getElementById('review-email');
+  if (reviewLink) reviewLink.addEventListener('click', function () {
+    document.getElementById('review-backup').hidden = false;
+  });
 
   function copyText(text, statusEl) {
     function done() { statusEl.textContent = 'Copied! Now paste it into an email or text.'; }

@@ -539,6 +539,13 @@ html { scroll-padding-top: 84px; }
 }
 .gifting-button:hover, .gifting-button:focus-visible { background: var(--brown); color: var(--white); }
 
+/* Leave a review: the gift basket card without a photo */
+.review {
+  max-width: 760px;
+  grid-template-columns: 1fr;
+  margin-top: clamp(3rem, 8vw, 5rem);
+}
+
 /* How it works */
 .how {
   background: var(--white);
